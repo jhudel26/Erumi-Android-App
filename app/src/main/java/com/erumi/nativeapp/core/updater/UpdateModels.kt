@@ -74,7 +74,7 @@ object UpdateManifestValidator {
             return ManifestValidationResult.Invalid("apkUrl must use HTTPS")
         }
         val host = uri.host?.lowercase().orEmpty()
-        if (allowedHosts.isNotEmpty() && host !in allowedHosts) {
+        if (allowedHosts.isEmpty() || host !in allowedHosts) {
             return ManifestValidationResult.Invalid("Untrusted APK host: $host")
         }
 

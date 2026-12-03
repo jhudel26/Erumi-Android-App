@@ -19,6 +19,14 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
     override val name: String = "AniDB"
     private val gson = Gson()
 
+    companion object {
+        private val ANIME_SLUG_PATTERN = Pattern.compile("""anime/([a-z0-9-]+)-(\d+)""", Pattern.CASE_INSENSITIVE)
+        private val M3U8_PATTERN = Pattern.compile("""file:\s*['"]([^'"]+)['"]""")
+    }
+
+    private fun com.google.gson.JsonElement?.asStringOrNull(): String? =
+        if (this != null && !isJsonNull && isJsonPrimitive) asString else null
+
     override suspend fun search(query: String): List<Anime> = emptyList()
     override suspend fun getLatest(limit: Int): List<Anime> = emptyList()
     override suspend fun getPopular(limit: Int): List<Anime> = emptyList()
@@ -38,11 +46,10 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                 .header("Referer", "${Constants.ANIDB_BASE_URL}/")
                 .build()
 
-            val page = client.newCall(req).execute().use {
-                it.body?.string()
+            val page = client.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
             } ?: return@withContext null
-            val pattern = Pattern.compile("""anime/([a-z0-9-]+)-(\d+)""", Pattern.CASE_INSENSITIVE)
-            val matcher = pattern.matcher(page)
+            val matcher = ANIME_SLUG_PATTERN.matcher(page)
 
             data class MatchItem(val slug: String, val id: String)
             val matches = mutableListOf<MatchItem>()
@@ -99,8 +106,8 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                 .header("Referer", "${Constants.ANIDB_BASE_URL}/")
                 .build()
 
-            val epJson = client.newCall(reqEp).execute().use {
-                it.body?.string()
+            val epJson = client.newCall(reqEp).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
             } ?: return@withContext null
             val epElement = try {
                 gson.fromJson(epJson, com.google.gson.JsonElement::class.java)
@@ -111,24 +118,25 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
             val epArray = when {
                 epElement.isJsonArray -> epElement.asJsonArray
                 epElement.isJsonObject -> {
-                    epElement.asJsonObject.getAsJsonArray("episodes")
-                        ?: epElement.asJsonObject.getAsJsonArray("data")
+                    epElement.asJsonObject.get("episodes")?.takeIf { it.isJsonArray }?.asJsonArray
+                        ?: epElement.asJsonObject.get("data")?.takeIf { it.isJsonArray }?.asJsonArray
                 }
                 else -> null
             } ?: return@withContext null
 
             var targetEpId: String? = null
             for (elem in epArray) {
+                if (!elem.isJsonObject) continue
                 val obj = elem.asJsonObject
-                val num = obj.get("number")?.takeIf { !it.isJsonNull }?.asString
-                if (num == episodeNumber.toString()) {
-                    targetEpId = obj.get("id")?.asString
+                val num = obj.get("number").asStringOrNull()
+                if (num == episodeNumber.toString() || num?.toDoubleOrNull()?.toInt() == episodeNumber) {
+                    targetEpId = obj.get("id").asStringOrNull()
                     break
                 }
             }
 
-            if (targetEpId == null && episodeNumber <= epArray.size() && episodeNumber > 0) {
-                targetEpId = epArray[episodeNumber - 1].asJsonObject.get("id")?.asString
+            if (targetEpId == null && epArray.size() == 1 && episodeNumber == 1) {
+                targetEpId = epArray[0]?.takeIf { it.isJsonObject }?.asJsonObject?.get("id").asStringOrNull()
             }
             if (targetEpId == null) return@withContext null
 
@@ -138,8 +146,8 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                 .header("Referer", "${Constants.ANIDB_BASE_URL}/")
                 .build()
 
-            val langJson = client.newCall(reqLang).execute().use {
-                it.body?.string()
+            val langJson = client.newCall(reqLang).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
             } ?: return@withContext null
             val langElem = try {
                 gson.fromJson(langJson, com.google.gson.JsonElement::class.java)
@@ -149,7 +157,7 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
 
             val langArray = when {
                 langElem.isJsonArray -> langElem.asJsonArray
-                langElem.isJsonObject -> langElem.asJsonObject.getAsJsonArray("languages")
+                langElem.isJsonObject -> langElem.asJsonObject.get("languages")?.takeIf { it.isJsonArray }?.asJsonArray
                 else -> null
             }
             if (langArray == null || langArray.isEmpty) return@withContext null
@@ -157,14 +165,15 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
             val pref = if (audio.equals("dub", ignoreCase = true)) "eng" else "jpn"
             var embedUrl: String? = null
             for (elem in langArray) {
+                if (!elem.isJsonObject) continue
                 val obj = elem.asJsonObject
-                if (obj.get("code")?.asString?.equals(pref, ignoreCase = true) == true) {
-                    embedUrl = obj.get("embed_url")?.asString
+                if (obj.get("code").asStringOrNull()?.equals(pref, ignoreCase = true) == true) {
+                    embedUrl = obj.get("embed_url").asStringOrNull()
                     break
                 }
             }
             if (embedUrl == null) {
-                embedUrl = langArray[0].asJsonObject.get("embed_url")?.asString
+                embedUrl = langArray[0]?.takeIf { it.isJsonObject }?.asJsonObject?.get("embed_url").asStringOrNull()
             }
             if (embedUrl.isNullOrBlank()) return@withContext null
 
@@ -173,11 +182,10 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                 .header("Referer", "${Constants.ANIDB_BASE_URL}/")
                 .build()
 
-            val embedPage = client.newCall(reqEmbed).execute().use {
-                it.body?.string()
+            val embedPage = client.newCall(reqEmbed).execute().use { resp ->
+                if (!resp.isSuccessful) null else resp.body?.string()
             } ?: return@withContext null
-            val m3u8Pattern = Pattern.compile("""file:\s*['"]([^'"]+)['"]""")
-            val m3u8Matcher = m3u8Pattern.matcher(embedPage)
+            val m3u8Matcher = M3U8_PATTERN.matcher(embedPage)
             if (m3u8Matcher.find()) {
                 val streamUrl = m3u8Matcher.group(1) ?: return@withContext null
                 return@withContext StreamSource(
@@ -192,6 +200,8 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                 )
             }
             null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             null
         }

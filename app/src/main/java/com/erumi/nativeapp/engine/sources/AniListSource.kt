@@ -58,12 +58,14 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
         page: Int = 1,
         searchQuery: String? = null,
         genre: String? = null,
-        year: Int? = null
+        year: Int? = null,
+        format: String? = null,
+        status: String? = null
     ): List<Anime> {
         val query = """
-            query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}sort: [MediaSort], ${'$'}search: String, ${'$'}genre: String, ${'$'}seasonYear: Int) {
+            query (${'$'}page: Int, ${'$'}perPage: Int, ${'$'}sort: [MediaSort], ${'$'}search: String, ${'$'}genre: String, ${'$'}seasonYear: Int, ${'$'}format: MediaFormat, ${'$'}status: MediaStatus) {
               Page (page: ${'$'}page, perPage: ${'$'}perPage) {
-                media (sort: ${'$'}sort, type: ANIME, isAdult: false, search: ${'$'}search, genre: ${'$'}genre, seasonYear: ${'$'}seasonYear) {
+                media (sort: ${'$'}sort, type: ANIME, isAdult: false, search: ${'$'}search, genre: ${'$'}genre, seasonYear: ${'$'}seasonYear, format: ${'$'}format, status: ${'$'}status) {
                   id
                   title { romaji english userPreferred native }
                   synonyms
@@ -91,6 +93,8 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             if (!searchQuery.isNullOrBlank()) addProperty("search", searchQuery)
             if (!genre.isNullOrBlank()) addProperty("genre", genre)
             if (year != null) addProperty("seasonYear", year)
+            if (!format.isNullOrBlank()) addProperty("format", format)
+            if (!status.isNullOrBlank()) addProperty("status", status)
         }
 
         val reqBody = JsonObject().apply {
@@ -106,13 +110,13 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
 
         return try {
             val text = client.newCall(request).execute().use { response ->
-                response.body?.string()
+                if (!response.isSuccessful) null else response.body?.string()
             } ?: return emptyList()
 
-            val root = gson.fromJson(text, JsonObject::class.java)
-            val mediaList = root.getAsJsonObject("data")
-                ?.getAsJsonObject("Page")
-                ?.getAsJsonArray("media") ?: return emptyList()
+            val root = runCatching { gson.fromJson(text, JsonObject::class.java) }.getOrNull() ?: return emptyList()
+            val mediaList = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("Page")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("media")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
 
             val list = mutableListOf<Anime>()
             for (elem in mediaList) {
@@ -161,6 +165,8 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 )
             }
             list
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ErumiAniList", "fetchCatalog error: ${e.message}", e)
             emptyList()
@@ -220,13 +226,13 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
 
         try {
             val text = client.newCall(request).execute().use { response ->
-                response.body?.string()
+                if (!response.isSuccessful) null else response.body?.string()
             } ?: return@withContext null
 
-            val root = gson.fromJson(text, JsonObject::class.java)
-            val mediaList = root.getAsJsonObject("data")
-                ?.getAsJsonObject("Page")
-                ?.getAsJsonArray("media") ?: return@withContext null
+            val root = runCatching { gson.fromJson(text, JsonObject::class.java) }.getOrNull() ?: return@withContext null
+            val mediaList = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("Page")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("media")?.takeIf { it.isJsonArray }?.asJsonArray ?: return@withContext null
 
             if (mediaList.isEmpty) return@withContext null
 
@@ -335,6 +341,8 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 format = bestM.get("format")?.takeIf { !it.isJsonNull }?.asString,
                 relations = relations
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ErumiAniList", "fetchDetailedMetadata error for '$title': ${e.message}", e)
             null
@@ -379,12 +387,12 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
 
         try {
             val text = client.newCall(request).execute().use { response ->
-                response.body?.string()
+                if (!response.isSuccessful) null else response.body?.string()
             } ?: return@withContext null
 
-            val root = gson.fromJson(text, JsonObject::class.java)
-            val media = root.getAsJsonObject("data")
-                ?.getAsJsonObject("Media") ?: return@withContext null
+            val root = runCatching { gson.fromJson(text, JsonObject::class.java) }.getOrNull() ?: return@withContext null
+            val media = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("Media")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@withContext null
 
             val tObj = media.get("title")?.takeIf { !it.isJsonNull }?.asJsonObject
             val english = tObj?.get("english")?.takeIf { !it.isJsonNull }?.asString
@@ -426,6 +434,8 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 status = statusRaw?.replace("_", " "),
                 format = media.get("format")?.takeIf { !it.isJsonNull }?.asString ?: "TV"
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ErumiAniList", "Error fetching by ID $anilistId: ${e.message}")
             null

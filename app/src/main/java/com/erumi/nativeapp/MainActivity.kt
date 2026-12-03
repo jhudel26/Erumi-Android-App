@@ -6,40 +6,44 @@ import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
-import android.Manifest
-import android.content.pm.PackageManager
-import androidx.core.content.ContextCompat
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
-import androidx.compose.runtime.*
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
-import com.erumi.nativeapp.core.download.DownloadHelper
+import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.updater.UpdateDialogHost
 import com.erumi.nativeapp.core.updater.UpdateManager
-import com.erumi.nativeapp.manga.data.local.ErumiExperience
 import com.erumi.nativeapp.manga.data.local.ExperiencePreferences
-import com.erumi.nativeapp.manga.navigation.MangaNavGraph
 import com.erumi.nativeapp.navigation.ErumiNavGraph
-import com.erumi.nativeapp.shared.ui.components.ExperienceTutorialDialog
-import com.erumi.nativeapp.ui.experience.ExperienceSelectorScreen
 import com.erumi.nativeapp.ui.splash.ErumiSplashScreen
 import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiTheme
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
     private val batteryOptimizationLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
-        // Result handled - battery optimization may have been granted
+        // SettingsScreen refreshes exemption state on Lifecycle.Event.ON_RESUME
     }
 
     private val installPermissionLauncher = registerForActivityResult(
@@ -54,29 +58,30 @@ class MainActivity : ComponentActivity() {
         splash.setKeepOnScreenCondition { keepSystemSplash.get() }
         super.onCreate(savedInstanceState)
 
-        // Enable edge-to-edge full screen with notch/cutout handling
-        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(window, false)
+        enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes.layoutInDisplayCutoutMode =
+                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         }
 
         setContent {
-            ErumiTheme {
+            val container = remember { ErumiApplication.container(applicationContext) }
+            val userSettings by container.userPreferencesDataStore.userSettingsFlow.collectAsState(
+                initial = com.erumi.nativeapp.domain.model.UserSettings(appTheme = Constants.DEFAULT_APP_THEME)
+            )
+
+            ErumiTheme(appTheme = userSettings.appTheme) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = ErumiBackground
                 ) {
-                    var showBrandedSplash by remember { mutableStateOf(true) }
+                    var showBrandedSplash by rememberSaveable { mutableStateOf(true) }
+                    var prefsLoaded by rememberSaveable { mutableStateOf(false) }
                     var batteryOptimizationIntent by remember { mutableStateOf<Intent?>(null) }
-                    var currentExperience by remember { mutableStateOf<ErumiExperience?>(null) }
-                    var showExperienceSelector by remember { mutableStateOf(false) }
-                    var skipSelector by remember { mutableStateOf(false) }
-                    var lastExperience by remember { mutableStateOf(ErumiExperience.SELECTOR) }
-                    var animeTutorialCompleted by remember { mutableStateOf(false) }
-                    var mangaTutorialCompleted by remember { mutableStateOf(false) }
+                    var tutorialCompleted by rememberSaveable { mutableStateOf(false) }
 
-                    val experiencePrefs = remember { ExperiencePreferences(this) }
-                    val updateManager = remember { UpdateManager.getInstance(this) }
+                    val experiencePrefs = remember { ExperiencePreferences(applicationContext) }
+                    val updateManager = remember { UpdateManager.getInstance(applicationContext) }
                     val updateState by updateManager.uiState.collectAsState()
                     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -94,21 +99,13 @@ class MainActivity : ComponentActivity() {
                     }
 
                     LaunchedEffect(Unit) {
-                        keepSystemSplash.set(false)
-
-                        // Load experience preferences
-                        skipSelector = experiencePrefs.skipSelectorOnLaunch.first()
-                        lastExperience = experiencePrefs.lastExperience.first()
-                        animeTutorialCompleted = experiencePrefs.animeTutorialCompleted.first()
-                        mangaTutorialCompleted = experiencePrefs.mangaTutorialCompleted.first()
-
-                        currentExperience = if (skipSelector && lastExperience != ErumiExperience.SELECTOR) {
-                            lastExperience
-                        } else {
-                            ErumiExperience.SELECTOR
+                        if (!prefsLoaded) {
+                            val animeDone = experiencePrefs.animeTutorialCompleted.first()
+                            val mangaDone = experiencePrefs.mangaTutorialCompleted.first()
+                            tutorialCompleted = animeDone || mangaDone
+                            prefsLoaded = true
                         }
-
-                        showExperienceSelector = currentExperience == ErumiExperience.SELECTOR
+                        keepSystemSplash.set(false)
                     }
 
                     // Handle battery optimization intent
@@ -119,78 +116,38 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Immersive full screen during launch & selection screen only
-                    val isFullScreenLaunch = showBrandedSplash || showExperienceSelector
-                    DisposableEffect(isFullScreenLaunch) {
-                        val insetsController = androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
-                        insetsController.systemBarsBehavior = androidx.core.view.WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-                        if (isFullScreenLaunch) {
-                            insetsController.hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                    // Immersive full screen during branded launch splash only
+                    DisposableEffect(showBrandedSplash) {
+                        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+                        insetsController.systemBarsBehavior =
+                            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                        if (showBrandedSplash) {
+                            insetsController.hide(WindowInsetsCompat.Type.systemBars())
                         } else {
-                            insetsController.show(androidx.core.view.WindowInsetsCompat.Type.systemBars())
+                            insetsController.show(WindowInsetsCompat.Type.systemBars())
                         }
                         onDispose { }
                     }
 
                     if (showBrandedSplash) {
                         ErumiSplashScreen(
-                            ready = true,
+                            ready = prefsLoaded,
                             onFinished = { showBrandedSplash = false }
                         )
-                    } else if (showExperienceSelector) {
-                        ExperienceSelectorScreen(
-                            onExperienceSelected = { experience ->
-                                currentExperience = experience
-                                showExperienceSelector = false
+                    } else {
+                        ErumiNavGraph(
+                            onRequestBatteryOptimization = { intent ->
+                                batteryOptimizationIntent = intent
+                            },
+                            startTourOnLaunch = !tutorialCompleted,
+                            onTourCompleted = {
+                                tutorialCompleted = true
                                 lifecycleScope.launch {
-                                    experiencePrefs.setLastExperience(experience)
+                                    experiencePrefs.setAnimeTutorialCompleted(true)
+                                    experiencePrefs.setMangaTutorialCompleted(true)
                                 }
                             }
                         )
-                    } else {
-                        when (currentExperience) {
-                            ErumiExperience.ANIME -> {
-                                ErumiNavGraph(
-                                    onRequestBatteryOptimization = { intent ->
-                                        batteryOptimizationIntent = intent
-                                    },
-                                    onSwitchToManga = {
-                                        currentExperience = ErumiExperience.MANGA
-                                        lifecycleScope.launch {
-                                            experiencePrefs.setLastExperience(ErumiExperience.MANGA)
-                                        }
-                                    },
-                                    startTourOnLaunch = !animeTutorialCompleted,
-                                    onTourCompleted = {
-                                        animeTutorialCompleted = true
-                                        lifecycleScope.launch {
-                                            experiencePrefs.setAnimeTutorialCompleted(true)
-                                        }
-                                    }
-                                )
-                            }
-                            ErumiExperience.MANGA -> {
-                                MangaNavGraph(
-                                    onSwitchExperience = {
-                                        currentExperience = ErumiExperience.ANIME
-                                        lifecycleScope.launch {
-                                            experiencePrefs.setLastExperience(ErumiExperience.ANIME)
-                                        }
-                                    },
-                                    startTourOnLaunch = !mangaTutorialCompleted,
-                                    onTourCompleted = {
-                                        mangaTutorialCompleted = true
-                                        lifecycleScope.launch {
-                                            experiencePrefs.setMangaTutorialCompleted(true)
-                                        }
-                                    }
-                                )
-                            }
-                            else -> {
-                                // Fallback to experience selector
-                                showExperienceSelector = true
-                            }
-                        }
                     }
 
                     if (!showBrandedSplash) {

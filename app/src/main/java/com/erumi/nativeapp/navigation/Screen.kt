@@ -1,38 +1,41 @@
 package com.erumi.nativeapp.navigation
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.PlayCircle
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.erumi.nativeapp.shared.navigation.BaseScreen
+import com.erumi.nativeapp.shared.navigation.NavArgCodec
 
 sealed class Screen(
     override val route: String,
     override val title: String,
     override val icon: ImageVector? = null
 ) : BaseScreen(route, title, icon) {
-    object ExperienceSelector : Screen("experience_selector", "Select Experience", null)
-    object Home : Screen("home", "Home", Icons.Default.Home)
-    object Browse : Screen("browse", "Browse", Icons.Default.Tv)
-    object Search : Screen("search", "Search", Icons.Default.Search)
-    object Watchlist : Screen("watchlist", "Watchlist", Icons.Default.Bookmark)
-    object Downloads : Screen("downloads", "Downloads", Icons.Default.Download)
-    object Settings : Screen("settings", "Settings", Icons.Default.Settings)
-    object History : Screen("history", "History", Icons.Default.History)
+    object Home : Screen("home", "Home", Icons.Rounded.Home)
+    object Browse : Screen("anime", "Anime", Icons.Rounded.PlayCircle)
+    object Manhua : Screen("manhua", "Manhua", Icons.AutoMirrored.Rounded.MenuBook)
+    object Watchlist : Screen("watchlist", "Library", Icons.Rounded.Bookmarks)
+    object Settings : Screen("settings", "Settings", Icons.Rounded.Settings)
+    object Downloads : Screen("downloads", "Downloads", Icons.Rounded.Download)
+    object Search : Screen("search", "Search", Icons.Rounded.Search)
+    object History : Screen("history", "History", Icons.Rounded.History)
 
     object Detail : Screen("detail/{animeTitle}", "Detail") {
         fun createRoute(animeTitle: String): String {
-            val encoded = java.net.URLEncoder.encode(animeTitle, "UTF-8")
-            return "detail/$encoded"
+            return "detail/${NavArgCodec.encode(animeTitle)}"
         }
     }
 
     object DownloadedDetail : Screen("downloaded_detail/{animeTitle}", "Downloaded Detail") {
         fun createRoute(animeTitle: String): String {
-            val encoded = android.util.Base64.encodeToString(
-                animeTitle.toByteArray(Charsets.UTF_8),
-                android.util.Base64.URL_SAFE or android.util.Base64.NO_WRAP
-            )
-            return "downloaded_detail/$encoded"
+            return "downloaded_detail/${NavArgCodec.encode(animeTitle)}"
         }
     }
 
@@ -44,14 +47,39 @@ sealed class Screen(
             animeId: String? = null,
             poster: String? = null
         ): String {
-            val encodedTitle = java.net.URLEncoder.encode(animeTitle, "UTF-8")
-            val encodedId = java.net.URLEncoder.encode(animeId.orEmpty(), "UTF-8")
-            val encodedPoster = java.net.URLEncoder.encode(poster.orEmpty(), "UTF-8")
+            val encodedTitle = NavArgCodec.encode(animeTitle)
+            val encodedId = NavArgCodec.encode(animeId)
+            val encodedPoster = NavArgCodec.encode(poster)
             return "player/$encodedTitle/$episodeNumber?resumeTime=$resumeTime&animeId=$encodedId&poster=$encodedPoster"
         }
     }
 
+    object MangaDetails : Screen("manga_details/{mangaUrl}", "Details") {
+        fun createRoute(mangaUrl: String): String {
+            return "manga_details/${NavArgCodec.encode(mangaUrl)}"
+        }
+    }
+
+    object MangaReader : Screen(
+        "manga_reader/{mangaUrl}/{chapterUrl}/{mangaId}/{title}/{cover}/{chapterId}/{chapterName}/{chapterNumber}",
+        "Reader"
+    ) {
+        fun createRoute(
+            mangaUrl: String,
+            chapterUrl: String,
+            mangaId: String,
+            title: String,
+            cover: String?,
+            chapterId: String,
+            chapterName: String,
+            chapterNumber: Float?
+        ): String {
+            return "manga_reader/${NavArgCodec.encode(mangaUrl)}/${NavArgCodec.encode(chapterUrl)}/${NavArgCodec.encode(mangaId)}/${NavArgCodec.encode(title)}/" +
+                "${NavArgCodec.encode(cover)}/${NavArgCodec.encode(chapterId)}/${NavArgCodec.encode(chapterName)}/${chapterNumber ?: -1f}"
+        }
+    }
+
     companion object {
-        val bottomNavItems = listOf(Home, Browse, Watchlist, Downloads, Settings)
+        val bottomNavItems = listOf(Home, Browse, Manhua, Watchlist, Settings)
     }
 }

@@ -17,11 +17,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BrokenImage
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -38,34 +38,51 @@ import coil.compose.SubcomposeAsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import com.erumi.nativeapp.domain.model.Anime
+import com.erumi.nativeapp.manga.data.sources.MangaHttpClient
 import com.erumi.nativeapp.manga.domain.models.Manga
 import com.erumi.nativeapp.ui.components.PressScale
 import com.erumi.nativeapp.ui.theme.ErumiBackground
-import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiCardBg
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiGold
+import com.erumi.nativeapp.ui.theme.ErumiHairline
 import com.erumi.nativeapp.ui.theme.ErumiMuted
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
+import java.util.Locale
 
-/**
- * Unified Poster Card for Media Items (Anime, Manga, Manhua, Webtoons).
- */
 @Composable
 fun MediaPosterCard(
     title: String,
     coverUrl: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     subtitle: String? = null,
     rating: Double? = null,
     badgeText: String? = null,
     cardWidth: Dp = 130.dp,
     aspectRatio: Float = 0.7f
 ) {
-    PressScale(onClick = onClick, modifier = modifier.width(cardWidth)) {
+    val context = LocalContext.current
+    val imageRequest = remember(coverUrl, context) {
+        val referer = coverUrl?.let { MangaHttpClient.refererForImageUrl(it) }
+        ImageRequest.Builder(context)
+            .data(coverUrl)
+            .crossfade(true)
+            .memoryCachePolicy(CachePolicy.ENABLED)
+            .diskCachePolicy(CachePolicy.ENABLED)
+            .apply {
+                if (referer != null) {
+                    setHeader("User-Agent", MangaHttpClient.USER_AGENT)
+                    setHeader("Referer", referer)
+                }
+            }
+            .build()
+    }
+
+    PressScale(onClick = onClick, onLongClick = onLongClick, modifier = modifier.width(cardWidth)) {
         Column(
             modifier = Modifier.clip(RoundedCornerShape(12.dp))
         ) {
@@ -75,15 +92,10 @@ fun MediaPosterCard(
                     .aspectRatio(aspectRatio)
                     .clip(RoundedCornerShape(12.dp))
                     .background(ErumiCardBg)
-                    .border(1.dp, ErumiBorder, RoundedCornerShape(12.dp))
+                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
             ) {
                 SubcomposeAsyncImage(
-                    model = ImageRequest.Builder(LocalContext.current)
-                        .data(coverUrl)
-                        .crossfade(true)
-                        .memoryCachePolicy(CachePolicy.ENABLED)
-                        .diskCachePolicy(CachePolicy.ENABLED)
-                        .build(),
+                    model = imageRequest,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
@@ -106,39 +118,36 @@ fun MediaPosterCard(
                     }
                 )
 
-                // Vignette gradient overlay
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.75f)),
+                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
                                 startY = 150f
                             )
                         )
                 )
 
-                // Rating Badge (Top Left)
                 if (rating != null && rating > 0.0) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.TopStart)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(ErumiBackground.copy(alpha = 0.85f))
-                            .border(0.5.dp, ErumiBorder, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .background(Color.Black.copy(alpha = 0.68f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
                                 imageVector = Icons.Default.Star,
                                 contentDescription = null,
                                 tint = ErumiGold,
-                                modifier = Modifier.size(11.dp)
+                                modifier = Modifier.size(10.dp)
                             )
                             Spacer(Modifier.width(3.dp))
                             Text(
-                                text = "%.1f".format(rating),
+                                text = String.format(Locale.US, "%.1f", rating),
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
@@ -149,22 +158,20 @@ fun MediaPosterCard(
                     }
                 }
 
-                // Custom Badge / Episode / Chapter (Bottom End)
                 if (!badgeText.isNullOrBlank()) {
                     Box(
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
                             .padding(6.dp)
-                            .clip(RoundedCornerShape(6.dp))
-                            .background(ErumiBackground.copy(alpha = 0.85f))
-                            .border(0.5.dp, ErumiBorder, RoundedCornerShape(6.dp))
-                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                            .clip(RoundedCornerShape(5.dp))
+                            .background(Color.Black.copy(alpha = 0.72f))
+                            .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
                             text = badgeText,
                             style = MaterialTheme.typography.labelSmall.copy(
                                 fontWeight = FontWeight.SemiBold,
-                                fontSize = 10.sp
+                                fontSize = 9.5.sp
                             ),
                             color = ErumiPrimary,
                             maxLines = 1,
@@ -178,17 +185,18 @@ fun MediaPosterCard(
 
             Text(
                 text = title,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
                 color = ErumiPrimaryText,
-                maxLines = 1,
+                maxLines = 2,
                 overflow = TextOverflow.Ellipsis
             )
 
             if (!subtitle.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
-                    color = ErumiSecondaryText,
+                    color = ErumiMuted,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -197,40 +205,38 @@ fun MediaPosterCard(
     }
 }
 
-/**
- * Adapter overload for Anime models.
- */
 @Composable
 fun MediaPosterCard(
     anime: Anime,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     MediaPosterCard(
         title = anime.title,
         coverUrl = anime.poster,
         onClick = onClick,
         modifier = modifier,
+        onLongClick = onLongClick,
         subtitle = if (anime.episodes > 0) "${anime.episodes} Ep" else anime.format,
         rating = anime.score,
         badgeText = anime.status?.replace('_', ' ')?.lowercase()?.replaceFirstChar { it.titlecase() }
     )
 }
 
-/**
- * Adapter overload for Manga models.
- */
 @Composable
 fun MediaPosterCard(
     manga: Manga,
     onClick: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null
 ) {
     MediaPosterCard(
         title = manga.title,
         coverUrl = manga.coverUrl,
         onClick = onClick,
         modifier = modifier,
+        onLongClick = onLongClick,
         subtitle = manga.latestChapter,
         rating = manga.rating,
         badgeText = manga.contentType.name.takeUnless { it == "UNKNOWN" }

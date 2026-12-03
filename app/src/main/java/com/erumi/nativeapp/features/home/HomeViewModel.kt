@@ -10,11 +10,14 @@ import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.core.common.Resource
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.domain.model.WatchProgress
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlin.random.Random
 
 data class HomeUiState(
     val featuredAnime: Anime? = null,
@@ -24,9 +27,11 @@ data class HomeUiState(
     val popularAnime: List<Anime> = emptyList(),
     val selectedGenre: String = "All",
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val isGenreLoading: Boolean = false,
     val isOffline: Boolean = false,
     val error: String? = null,
-    val isFirstLoad: Boolean = true
+    val genreError: String? = null
 )
 
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,6 +45,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private var latestJob: Job? = null
     private var popularJob: Job? = null
+    private var genreJob: Job? = null
+    private var hasShuffledSpotlight = false
+    private val attemptedPosterBackfills = mutableSetOf<String>()
 
     init {
         loadData()
@@ -53,28 +61,37 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }
 
+    fun refresh() {
+        animeRepo.invalidateHomeCaches()
+        _uiState.update { it.copy(isRefreshing = true) }
+        loadData()
+    }
+
     fun loadData() {
         if (!isOnline() && _uiState.value.latestReleases.isEmpty()) {
-            _uiState.update { it.copy(isOffline = true, isLoading = false, error = null) }
+            _uiState.update { it.copy(isOffline = true, isLoading = false, isRefreshing = false, error = null) }
             return
         }
 
         latestJob?.cancel()
         latestJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, isOffline = false) }
+            _uiState.update {
+                it.copy(
+                    isLoading = it.latestReleases.isEmpty(),
+                    error = null,
+                    genreError = null,
+                    isOffline = false
+                )
+            }
 
-            // Latest releases
             animeRepo.getLatestFlow(18).collect { res ->
                 when (res) {
                     is Resource.Success -> {
                         val items = res.data.orEmpty()
                         _uiState.update { current ->
-                            val currentSpotlight = current.spotlightAnime
-                            var spotlight = if (currentSpotlight.isEmpty()) {
-                                items.take(6)
-                            } else currentSpotlight
-                            // Shuffle on first load for variety
-                            if (current.isFirstLoad && spotlight.size > 1) {
+                            var spotlight = current.spotlightAnime.ifEmpty { items.take(6) }
+                            if (!hasShuffledSpotlight && spotlight.size > 1) {
+                                hasShuffledSpotlight = true
                                 spotlight = spotlight.shuffled()
                             }
                             current.copy(
@@ -82,8 +99,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                                 spotlightAnime = spotlight,
                                 featuredAnime = current.featuredAnime ?: items.firstOrNull(),
                                 isLoading = false,
+                                isRefreshing = false,
                                 isOffline = false,
-                                isFirstLoad = false
+                                error = null
                             )
                         }
                     }
@@ -93,12 +111,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             it.copy(
                                 error = if (offline) null else res.message,
                                 isLoading = false,
+                                isRefreshing = false,
                                 isOffline = offline
                             )
                         }
                     }
                     is Resource.Loading -> {
-                        _uiState.update { it.copy(isLoading = true) }
+                        if (_uiState.value.latestReleases.isEmpty()) {
+                            _uiState.update { it.copy(isLoading = true) }
+                        }
                     }
                 }
             }
@@ -115,15 +136,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                             .distinctBy { it.title }
                             .take(6)
                         var spotlight = if (combined.isNotEmpty()) combined else current.spotlightAnime
-                        // Shuffle on first load for variety
-                        if (current.isFirstLoad && spotlight.size > 1) {
+                        if (!hasShuffledSpotlight && spotlight.size > 1) {
+                            hasShuffledSpotlight = true
                             spotlight = spotlight.shuffled()
                         }
                         current.copy(
                             popularAnime = items,
                             spotlightAnime = spotlight,
-                            featuredAnime = current.featuredAnime ?: items.firstOrNull(),
-                            isFirstLoad = false
+                            featuredAnime = current.featuredAnime ?: items.firstOrNull()
                         )
                     }
                 }
@@ -132,13 +152,31 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun selectGenre(genre: String) {
-        _uiState.update { it.copy(selectedGenre = genre, isLoading = true) }
-        viewModelScope.launch {
+        genreJob?.cancel()
+        _uiState.update { it.copy(selectedGenre = genre, isGenreLoading = true, genreError = null) }
+        genreJob = viewModelScope.launch {
             animeRepo.browseFlow(if (genre == "All") null else genre, page = 1, limit = 24).collect { res ->
-                if (res is Resource.Success) {
-                    _uiState.update { it.copy(latestReleases = res.data.orEmpty(), isLoading = false) }
-                } else if (res is Resource.Error) {
-                    _uiState.update { it.copy(isLoading = false, error = res.message) }
+                when (res) {
+                    is Resource.Success -> {
+                        _uiState.update {
+                            it.copy(
+                                latestReleases = res.data.orEmpty(),
+                                isGenreLoading = false,
+                                genreError = null
+                            )
+                        }
+                    }
+                    is Resource.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                isGenreLoading = false,
+                                genreError = res.message
+                            )
+                        }
+                    }
+                    is Resource.Loading -> {
+                        _uiState.update { it.copy(isGenreLoading = true, genreError = null) }
+                    }
                 }
             }
         }
@@ -148,18 +186,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             libraryRepo.continueWatchingFlow.collect { list ->
                 _uiState.update { it.copy(continueWatching = list) }
-                // Backfill any existing continue watching items that have null/blank posters
-                list.filter { it.poster.isNullOrBlank() }.forEach { missing ->
-                    launch(Dispatchers.IO) {
-                        try {
-                            val details = animeRepo.getAnimeDetails(missing.animeTitle)
-                            val poster = details?.poster
-                            if (!poster.isNullOrBlank()) {
-                                libraryRepo.updateContinueWatchingPoster(missing.animeId, poster)
-                            }
-                        } catch (_: Exception) {}
+                list.filter { it.poster.isNullOrBlank() && attemptedPosterBackfills.add(it.animeId) }
+                    .forEach { missing ->
+                        launch(Dispatchers.IO) {
+                            try {
+                                val details = animeRepo.getAnimeDetails(missing.animeTitle)
+                                val poster = details?.poster
+                                if (!poster.isNullOrBlank()) {
+                                    libraryRepo.updateContinueWatchingPoster(missing.animeId, poster)
+                                }
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (_: Exception) {}
+                        }
                     }
-                }
             }
         }
     }

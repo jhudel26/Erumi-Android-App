@@ -232,15 +232,18 @@ fun MangaHeroCarousel(
     )
     val coroutineScope = rememberCoroutineScope()
 
-    // Resolve images for spotlight manga
+    // Resolve images for spotlight manga within LaunchedEffect scope
     val resolvedImages = remember { mutableStateMapOf<String, String?>() }
     val loadingStates = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(spotlightManga) {
         spotlightManga.forEach { manga ->
-            loadingStates[manga.id] = true
-            coroutineScope.launch {
+            val hasInitial = !manga.coverUrl.isNullOrBlank()
+            loadingStates[manga.id] = !hasInitial
+            launch {
                 val resolved = imageResolver.resolveBannerUrl(manga) ?: imageResolver.resolvePosterUrl(manga)
-                resolvedImages[manga.id] = resolved
+                if (!resolved.isNullOrBlank()) {
+                    resolvedImages[manga.id] = resolved
+                }
                 loadingStates[manga.id] = false
             }
         }
@@ -272,10 +275,10 @@ fun MangaHeroCarousel(
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(280.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(330.dp)
+            .clip(RoundedCornerShape(18.dp))
             .background(BgCard)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+            .border(0.5.dp, com.erumi.nativeapp.ui.theme.ErumiHairline, RoundedCornerShape(18.dp))
     ) {
         HorizontalPager(
             state = pagerState,
@@ -293,13 +296,24 @@ fun MangaHeroCarousel(
                 if (isLoading) {
                     MangaPlaceholder(modifier = Modifier.fillMaxSize(), title = manga.title)
                 } else {
-                    SubcomposeAsyncImage(
-                        model = ImageRequest.Builder(LocalContext.current)
+                    val reqContext = LocalContext.current
+                    val req = remember(resolvedImage, reqContext) {
+                        val referer = resolvedImage?.let { com.erumi.nativeapp.manga.data.sources.MangaHttpClient.refererForImageUrl(it) }
+                        ImageRequest.Builder(reqContext)
                             .data(resolvedImage)
                             .crossfade(true)
                             .memoryCachePolicy(CachePolicy.ENABLED)
                             .diskCachePolicy(CachePolicy.ENABLED)
-                            .build(),
+                            .apply {
+                                if (referer != null) {
+                                    setHeader("User-Agent", com.erumi.nativeapp.manga.data.sources.MangaHttpClient.USER_AGENT)
+                                    setHeader("Referer", referer)
+                                }
+                            }
+                            .build()
+                    }
+                    SubcomposeAsyncImage(
+                        model = req,
                         contentDescription = manga.title,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize(),
@@ -473,91 +487,13 @@ fun MangaHeroCarousel(
     }
 }
 
-@SuppressLint("UnusedBoxWithConstraintsScope")
 @Composable
 fun MangaPlaceholder(
     modifier: Modifier = Modifier,
     title: String = "Erumi"
 ) {
-    val shimmerColors = listOf(
-        Color.Transparent,
-        Color.White.copy(alpha = 0.15f),
-        Color.Transparent
+    com.erumi.nativeapp.ui.components.ErumiImagePlaceholder(
+        modifier = modifier,
+        title = title
     )
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val translateAnim = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1000f,
-        animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing), RepeatMode.Restart),
-        label = "shimmerX"
-    )
-    val shimmerBrush = Brush.linearGradient(
-        colors = shimmerColors,
-        start = Offset(translateAnim.value - 200, 0f),
-        end = Offset(translateAnim.value + 200, 0f)
-    )
-
-    @Suppress("UNUSED_PARAMETER", "BoxWithConstraintsScopeNotUsed")
-    BoxWithConstraints(
-        modifier = modifier
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(
-                        TealDark.copy(alpha = 0.8f),
-                        ErumiPrimary.copy(alpha = 0.6f)
-                    )
-                )
-            )
-    ) {
-        // Animated shimmer effect overlay
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(shimmerBrush)
-        )
-
-        val isCompactWidth = maxWidth < 180.dp
-        val isCompactHeight = maxHeight < 140.dp
-
-        if (isCompactWidth) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                com.erumi.nativeapp.ui.components.ErumiImagePlaceholder(
-                    modifier = Modifier.size(36.dp).clip(RoundedCornerShape(8.dp)),
-                    title = title
-                )
-            }
-        } else if (isCompactHeight) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(12.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                com.erumi.nativeapp.ui.components.ErumiImagePlaceholder(
-                    modifier = Modifier.size(40.dp).clip(RoundedCornerShape(8.dp)),
-                    title = title
-                )
-            }
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                com.erumi.nativeapp.ui.components.ErumiImagePlaceholder(
-                    modifier = Modifier.size(120.dp),
-                    title = title
-                )
-            }
-        }
-    }
 }

@@ -11,8 +11,32 @@ interface MangaDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(manga: MangaEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertAll(items: List<MangaEntity>)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertAllIgnore(items: List<MangaEntity>)
+
+    @Query(
+        """
+        UPDATE manga SET
+            title = :title,
+            coverUrl = COALESCE(:coverUrl, coverUrl),
+            latestChapter = COALESCE(:latestChapter, latestChapter),
+            status = CASE WHEN :status = 'UNKNOWN' THEN status ELSE :status END,
+            contentType = CASE WHEN :contentType = 'UNKNOWN' THEN contentType ELSE :contentType END,
+            rating = COALESCE(:rating, rating),
+            genres = CASE WHEN :genres = '' THEN genres ELSE :genres END
+        WHERE id = :id
+        """
+    )
+    suspend fun updateSummary(
+        id: String,
+        title: String,
+        coverUrl: String?,
+        latestChapter: String?,
+        status: String,
+        contentType: String,
+        rating: Double?,
+        genres: String
+    )
 
     @Query("SELECT * FROM manga WHERE id = :id LIMIT 1")
     suspend fun getById(id: String): MangaEntity?
@@ -37,6 +61,9 @@ interface MangaChapterDao {
 
     @Query("UPDATE manga_chapters SET isRead = 1 WHERE id = :chapterId")
     suspend fun markRead(chapterId: String)
+
+    @Query("UPDATE manga_chapters SET isRead = :isRead WHERE id IN (:chapterIds)")
+    suspend fun setReadStatus(chapterIds: List<String>, isRead: Boolean)
 }
 
 @Dao

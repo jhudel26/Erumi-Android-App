@@ -8,7 +8,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -52,17 +51,17 @@ class ApkDownloader(
         manifest: UpdateManifest,
         onProgress: (percent: Int, downloadedBytes: Long, totalBytes: Long) -> Unit
     ): ApkDownloadResult = withContext(Dispatchers.IO) {
-        if (downloadMutex.isLocked) {
+        if (!downloadMutex.tryLock()) {
             return@withContext ApkDownloadResult.Error("A download is already in progress.")
         }
 
-        downloadMutex.withLock {
+        try {
             val finalFile = targetApkFile(manifest.versionCode)
             val partFile = File(updatesDir(), "${finalFile.name}.part")
 
             // If a completed file already exists, return it so ApkVerifier can validate it.
             if (finalFile.exists() && finalFile.length() > 0L) {
-                return@withLock ApkDownloadResult.Success(finalFile)
+                return@withContext ApkDownloadResult.Success(finalFile)
             }
 
             try {
@@ -78,18 +77,23 @@ class ApkDownloader(
                     // Handle 416 Range Not Satisfiable by restarting cleanly
                     if (response.code == 416) {
                         partFile.delete()
-                        return@withLock ApkDownloadResult.Error("Download state reset. Please retry.")
+                        return@withContext ApkDownloadResult.Error("Download state reset. Please retry.")
                     }
                     if (!response.isSuccessful && response.code != 206) {
-                        return@withLock ApkDownloadResult.Error(
+                        return@withContext ApkDownloadResult.Error(
                             "Download failed (HTTP ${response.code})."
                         )
                     }
 
                     val body = response.body
-                        ?: return@withLock ApkDownloadResult.Error("Empty response from update server.")
+                        ?: return@withContext ApkDownloadResult.Error("Empty response from update server.")
 
-                    val isResuming = response.code == 206 && existingBytes > 0L
+                    val contentRangeStart = response.header("Content-Range")
+                        ?.substringAfter("bytes ", "")
+                        ?.substringBefore('-', "")
+                        ?.toLongOrNull()
+                    val isResuming = response.code == 206 && existingBytes > 0L &&
+                        (contentRangeStart == null || contentRangeStart == existingBytes)
                     if (!isResuming && partFile.exists()) {
                         partFile.delete()
                     }
@@ -109,7 +113,7 @@ class ApkDownloader(
                         50L * 1024L * 1024L
                     }
                     if (!hasEnoughStorage(updatesDir(), requiredBytes)) {
-                        return@withLock ApkDownloadResult.Error(
+                        return@withContext ApkDownloadResult.Error(
                             "Insufficient device storage to download the update."
                         )
                     }
@@ -143,12 +147,12 @@ class ApkDownloader(
 
                     if (!partFile.exists() || partFile.length() <= 0L) {
                         partFile.delete()
-                        return@withLock ApkDownloadResult.Error("Downloaded file is empty.")
+                        return@withContext ApkDownloadResult.Error("Downloaded file is empty.")
                     }
 
                     if (finalFile.exists()) finalFile.delete()
                     if (!partFile.renameTo(finalFile)) {
-                        return@withLock ApkDownloadResult.Error("Failed to finalize downloaded APK.")
+                        return@withContext ApkDownloadResult.Error("Failed to finalize downloaded APK.")
                     }
 
                     onProgress(100, finalFile.length(), finalFile.length())
@@ -164,6 +168,8 @@ class ApkDownloader(
                 Log.e(UpdateConfig.TAG, "Unexpected APK download error", e)
                 ApkDownloadResult.Error("Download failed: ${e.message ?: "Unknown error"}", e)
             }
+        } finally {
+            downloadMutex.unlock()
         }
     }
 

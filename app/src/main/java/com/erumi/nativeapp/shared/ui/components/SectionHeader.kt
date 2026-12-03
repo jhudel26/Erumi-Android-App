@@ -52,12 +52,19 @@ fun SectionHeader(
             )
         }
         if (onSeeAllClick != null) {
-            Text(
-                text = "See All",
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = ErumiSecondary,
-                modifier = Modifier.clickable { onSeeAllClick() }
-            )
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable { onSeeAllClick() }
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    text = "See All",
+                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                    color = ErumiSecondary
+                )
+            }
         }
     }
 }

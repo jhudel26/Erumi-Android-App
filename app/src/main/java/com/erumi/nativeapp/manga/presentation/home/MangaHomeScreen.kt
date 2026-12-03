@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -24,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material3.Icon
@@ -62,10 +62,10 @@ import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
 import com.erumi.nativeapp.shared.ui.tour.tourHighlight
 import com.erumi.nativeapp.ui.components.PressScale
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiMuted
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
+import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
-import com.erumi.nativeapp.ui.theme.TextDim
-import com.erumi.nativeapp.ui.theme.TextPrimary
 
 @Composable
 fun MangaHomeScreen(
@@ -74,8 +74,19 @@ fun MangaHomeScreen(
     onLibraryClick: (MangaLibraryItem) -> Unit,
     onSwitchExperience: () -> Unit,
     onSearchClick: () -> Unit = {},
+    onHistoryClick: (() -> Unit)? = null,
     onSeeAllContinueReading: () -> Unit = {},
     onGoToDownloads: () -> Unit = {},
+    onOpenReader: (
+        mangaUrl: String,
+        chapterUrl: String,
+        mangaId: String,
+        title: String,
+        cover: String?,
+        chapterId: String,
+        chapterName: String,
+        chapterNumber: Float?
+    ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     viewModel: MangaHomeViewModel = viewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -112,18 +123,23 @@ fun MangaHomeScreen(
                     Text(
                         text = "Manhua · Manhwa · Manga",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextDim
+                        color = ErumiMuted
                     )
                 }
             }
             Row(
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 IconButton(
                     onClick = onSearchClick,
                     modifier = Modifier.tourHighlight(TourTargetKey.HOME_SEARCH)
                 ) {
                     Icon(Icons.Default.Search, contentDescription = "Search", tint = ErumiSecondaryText)
+                }
+                IconButton(
+                    onClick = onHistoryClick ?: onSeeAllContinueReading
+                ) {
+                    Icon(Icons.Default.History, contentDescription = "Reading History", tint = ErumiSecondaryText)
                 }
                 IconButton(
                     onClick = onSwitchExperience,
@@ -153,6 +169,14 @@ fun MangaHomeScreen(
                             MangaHeroCarousel(
                                 spotlightManga = state.spotlightManga,
                                 onMangaClick = onMangaClick,
+                                onReadClick = { manga ->
+                                    viewModel.openReadNow(
+                                        manga = manga,
+                                        onOpenReader = onOpenReader,
+                                        onFallbackDetails = onMangaClick
+                                    )
+                                },
+                                onDetailsClick = onMangaClick,
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
@@ -175,18 +199,30 @@ fun MangaHomeScreen(
                             }
                         }
                     }
-                    item { SectionHeader("Trending") }
-                    item { MangaHorizontalRow(state.trending, onMangaClick) }
-                    item { SectionHeader("Popular") }
-                    item { MangaHorizontalRow(state.popular, onMangaClick) }
-                    item { SectionHeader("Recently Updated") }
-                    item { MangaHorizontalRow(state.recentlyUpdated, onMangaClick) }
-                    item { SectionHeader("Latest Chapters") }
-                    item { MangaHorizontalRow(state.latestChapters, onMangaClick) }
-                    item { SectionHeader("Recommended") }
-                    item { MangaHorizontalRow(state.recommended, onMangaClick) }
-                    item { SectionHeader("New Releases") }
-                    item { MangaHorizontalRow(state.newReleases, onMangaClick) }
+                    if (state.trending.isNotEmpty()) {
+                        item { SectionHeader("Trending") }
+                        item { MangaHorizontalRow(state.trending, onMangaClick) }
+                    }
+                    if (state.popular.isNotEmpty()) {
+                        item { SectionHeader("Popular") }
+                        item { MangaHorizontalRow(state.popular, onMangaClick) }
+                    }
+                    if (state.recentlyUpdated.isNotEmpty()) {
+                        item { SectionHeader("Recently Updated") }
+                        item { MangaHorizontalRow(state.recentlyUpdated, onMangaClick) }
+                    }
+                    if (state.latestChapters.isNotEmpty()) {
+                        item { SectionHeader("Latest Chapters") }
+                        item { MangaHorizontalRow(state.latestChapters, onMangaClick) }
+                    }
+                    if (state.recommended.isNotEmpty()) {
+                        item { SectionHeader("Recommended") }
+                        item { MangaHorizontalRow(state.recommended, onMangaClick) }
+                    }
+                    if (state.newReleases.isNotEmpty()) {
+                        item { SectionHeader("New Releases") }
+                        item { MangaHorizontalRow(state.newReleases, onMangaClick) }
+                    }
                     if (state.library.isNotEmpty()) {
                         item { SectionHeader("Your Library") }
                         item {
@@ -212,7 +248,7 @@ fun MangaHomeScreen(
                                                 text = item.title,
                                                 style = MaterialTheme.typography.bodyMedium.copy(
                                                     fontWeight = FontWeight.SemiBold,
-                                                    color = TextPrimary
+                                                    color = ErumiPrimaryText
                                                 ),
                                                 maxLines = 2,
                                                 overflow = TextOverflow.Ellipsis

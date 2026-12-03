@@ -1,5 +1,6 @@
 package com.erumi.nativeapp.features.downloads
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -16,6 +17,7 @@ import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.FileDownloadOff
 import androidx.compose.material.icons.rounded.Language
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -77,14 +79,14 @@ fun DownloadedDetailScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Back",
-                            tint = TextPrimary
+                            tint = ErumiPrimaryText
                         )
                     }
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "Downloads",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = TextPrimary
+                        color = ErumiPrimaryText
                     )
                 }
 
@@ -93,14 +95,23 @@ fun DownloadedDetailScreen(
                         Icon(
                             imageVector = Icons.Rounded.DeleteSweep,
                             contentDescription = "Delete All",
-                            tint = TextDim
+                            tint = ErumiSecondaryText
                         )
                     }
                 }
             }
         }
     ) { padding ->
-        if (group == null || group.episodes.isEmpty()) {
+        if (state.isLoading && group == null) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+                contentAlignment = Alignment.Center
+            ) {
+                CircularProgressIndicator(color = ErumiPrimary)
+            }
+        } else if (group == null || group.episodes.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -111,14 +122,14 @@ fun DownloadedDetailScreen(
                     Icon(
                         imageVector = Icons.Rounded.FileDownloadOff,
                         contentDescription = null,
-                        tint = TextDim,
+                        tint = ErumiMuted,
                         modifier = Modifier.size(56.dp)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(
                         text = "No downloaded episodes found",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = TextPrimary
+                        color = ErumiPrimaryText
                     )
                     Spacer(modifier = Modifier.height(12.dp))
                     Button(
@@ -137,7 +148,7 @@ fun DownloadedDetailScreen(
             LaunchedEffect(group.animeTitle, group.poster) {
                 if (group.poster.isNullOrBlank()) {
                     val anime = Anime(
-                        id = group.animeId ?: group.animeTitle,
+                        id = group.animeId,
                         title = group.animeTitle,
                         poster = null
                     )
@@ -155,9 +166,10 @@ fun DownloadedDetailScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding)
+                    .navigationBarsPadding()
                     .padding(horizontal = 16.dp),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
-                contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp)
+                contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
             ) {
                 // 1. Anime Info Card Header
                 item {
@@ -165,8 +177,8 @@ fun DownloadedDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(BgCard)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+                            .background(ErumiCardBg)
+                            .border(1.dp, ErumiBorder, RoundedCornerShape(16.dp))
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)
@@ -175,7 +187,7 @@ fun DownloadedDetailScreen(
                             modifier = Modifier
                                 .size(width = 82.dp, height = 114.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(BgSurfaceElevated)
+                                .background(ErumiElevatedSurface)
                         ) {
                             SubcomposeAsyncImage(
                                 model = ImageRequest.Builder(context)
@@ -201,7 +213,7 @@ fun DownloadedDetailScreen(
                             Text(
                                 text = group.animeTitle,
                                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                color = TextPrimary,
+                                color = ErumiPrimaryText,
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -215,13 +227,13 @@ fun DownloadedDetailScreen(
                                 Icon(
                                     imageVector = Icons.Default.CheckCircle,
                                     contentDescription = null,
-                                    tint = SuccessGreen,
+                                    tint = ErumiSuccess,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "${group.completedCount} Episode(s) Ready Offline",
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = SuccessGreen
+                                    color = ErumiSuccess
                                 )
                             }
 
@@ -244,7 +256,7 @@ fun DownloadedDetailScreen(
                                             firstPlayableEp.episodeNumber,
                                             0L,
                                             group.animeId,
-                                            group.poster
+                                            resolvedPoster ?: group.poster
                                         )
                                     },
                                     colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary),
@@ -281,12 +293,12 @@ fun DownloadedDetailScreen(
                         Text(
                             text = "Downloaded Episodes (${group.episodes.size})",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = TextPrimary
+                            color = ErumiPrimaryText
                         )
                         Text(
                             text = "Ready to watch offline",
                             style = MaterialTheme.typography.labelSmall,
-                            color = TextDim
+                            color = ErumiSecondaryText
                         )
                     }
                 }
@@ -296,13 +308,12 @@ fun DownloadedDetailScreen(
                     items = group.episodes.sortedBy { it.episodeNumber },
                     key = { it.id }
                 ) { ep ->
-                    val epSizeMb = ep.downloadedBytes / (1024 * 1024)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(BgCard)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                            .background(ErumiCardBg)
+                            .border(1.dp, ErumiBorder, RoundedCornerShape(12.dp))
                             .clickable {
                                 if (ep.status == DownloadStatus.COMPLETED) {
                                     onPlayEpisode(
@@ -310,7 +321,7 @@ fun DownloadedDetailScreen(
                                         ep.episodeNumber,
                                         0L,
                                         group.animeId,
-                                        group.poster
+                                        resolvedPoster ?: group.poster
                                     )
                                 }
                             }
@@ -328,7 +339,7 @@ fun DownloadedDetailScreen(
                                 modifier = Modifier
                                     .size(width = 46.dp, height = 46.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(BgSurfaceElevated),
+                                    .background(ErumiElevatedSurface),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
@@ -362,42 +373,75 @@ fun DownloadedDetailScreen(
                         // Right Action Buttons
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (ep.status == DownloadStatus.COMPLETED) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(36.dp)
-                                        .clip(CircleShape)
-                                        .background(ErumiPrimary)
-                                        .clickable {
+                            when (ep.status) {
+                                DownloadStatus.COMPLETED -> {
+                                    IconButton(
+                                        onClick = {
                                             onPlayEpisode(
                                                 group.animeTitle,
                                                 ep.episodeNumber,
                                                 0L,
                                                 group.animeId,
-                                                group.poster
+                                                resolvedPoster ?: group.poster
                                             )
                                         },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Default.PlayArrow,
-                                        contentDescription = "Play",
-                                        tint = ErumiBackground,
-                                        modifier = Modifier.size(20.dp)
-                                    )
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(ErumiPrimary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.PlayArrow,
+                                                contentDescription = "Play",
+                                                tint = ErumiBackground,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
                                 }
+                                DownloadStatus.DOWNLOADING, DownloadStatus.PENDING -> {
+                                    IconButton(
+                                        onClick = { viewModel.pauseDownload(ep.id) },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Pause,
+                                            contentDescription = "Pause Download",
+                                            tint = ErumiPrimary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                DownloadStatus.PAUSED -> {
+                                    IconButton(
+                                        onClick = { viewModel.resumeDownload(ep.id) },
+                                        modifier = Modifier.size(44.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.PlayArrow,
+                                            contentDescription = "Resume Download",
+                                            tint = ErumiPrimary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                }
+                                else -> Unit
                             }
 
                             IconButton(
                                 onClick = { episodeToDelete = ep },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Delete,
                                     contentDescription = "Delete",
-                                    tint = TextDim,
+                                    tint = ErumiSecondaryText,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
@@ -413,9 +457,7 @@ fun DownloadedDetailScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(10.dp),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = ErumiSecondaryText),
-                        border = ButtonDefaults.outlinedButtonBorder.copy(
-                            brush = androidx.compose.ui.graphics.SolidColor(BorderSubtle)
-                        )
+                        border = BorderStroke(1.dp, ErumiBorder)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Language,
@@ -470,7 +512,7 @@ fun DownloadedDetailScreen(
                     Text("Cancel", color = ErumiSecondaryText)
                 }
             },
-            containerColor = BgCard
+            containerColor = ErumiElevatedSurface
         )
     }
 
@@ -508,7 +550,7 @@ fun DownloadedDetailScreen(
                     Text("Cancel", color = ErumiSecondaryText)
                 }
             },
-            containerColor = BgCard
+            containerColor = ErumiElevatedSurface
         )
     }
 }

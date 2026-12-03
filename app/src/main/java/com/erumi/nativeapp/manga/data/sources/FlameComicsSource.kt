@@ -10,13 +10,16 @@ import com.erumi.nativeapp.manga.domain.models.MangaPublicationStatus
 import com.erumi.nativeapp.manga.domain.models.MangaResult
 import com.erumi.nativeapp.manga.domain.models.MangaSortOption
 import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
+import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.jsoup.Jsoup
+import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -45,7 +48,8 @@ class FlameComicsSource(
     override suspend fun search(query: String, page: Int): MangaResult<MangaPagedResult> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getPopular(page)
-        return fetchSeriesList("$BASE_URL/browse?search=$trimmed")
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        return fetchSeriesList("$BASE_URL/browse?search=$encoded")
     }
 
     override suspend fun getByGenre(genre: String, page: Int): MangaResult<MangaPagedResult> =
@@ -65,25 +69,28 @@ class FlameComicsSource(
             val doc = Jsoup.parse(html, absolute)
 
             val nextData = extractNextData(html)
-            val seriesObj = nextData?.getAsJsonObject("props")
-                ?.getAsJsonObject("pageProps")
-                ?.getAsJsonObject("series")
+            val seriesObj = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("series")?.takeIf { it.isJsonObject }?.asJsonObject
 
-            val title = seriesObj?.get("title")?.asString
+            val title = seriesObj?.get("title").asStringOrNull()
                 ?: doc.selectFirst("h1")?.text()?.trim()
                 ?: doc.selectFirst("meta[property=og:title]")?.attr("content")?.removeSuffix(" - Flame Comics")?.trim()
                 ?: error("Title unavailable for $absolute")
 
-            val seriesId = seriesObj?.get("series_id")?.asString ?: mangaUrl.substringAfter("/series/").substringBefore('/')
-            val cover = seriesObj?.get("cover")?.asString?.let { "$CDN_BASE/uploads/images/series/$seriesId/$it" }
+            val seriesId = seriesObj?.get("series_id").asStringOrNull()
+                ?: mangaUrl.substringAfter("/series/").substringBefore('/')
+            val cover = seriesObj?.get("cover").asStringOrNull()?.let { "$CDN_BASE/uploads/images/series/$seriesId/$it" }
                 ?: doc.selectFirst("meta[property=og:image]")?.attr("content")
 
-            val description = seriesObj?.get("description")?.asString
+            val description = seriesObj?.get("description").asStringOrNull()
                 ?: doc.selectFirst("meta[name=description]")?.attr("content")
 
-            val author = seriesObj?.getAsJsonArray("author")?.firstOrNull()?.asString
-            val statusStr = seriesObj?.get("status")?.asString
-            val tags = seriesObj?.getAsJsonArray("tags")?.map { it.asString }.orEmpty()
+            val author = seriesObj?.get("author")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.firstOrNull().asStringOrNull()
+            val statusStr = seriesObj?.get("status").asStringOrNull()
+            val tags = seriesObj?.get("tags")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { it.asStringOrNull() }.orEmpty()
 
             val chapters = parseChapters(seriesObj, seriesId)
 
@@ -145,16 +152,18 @@ class FlameComicsSource(
                 ?: absolute.substringAfterLast('/')
 
             val pages = mutableListOf<MangaPage>()
-            val imagesObj = chapterObj?.getAsJsonObject("images")
+            val imagesObj = chapterObj?.get("images")?.takeIf { it.isJsonObject }?.asJsonObject
             if (imagesObj != null) {
-                imagesObj.entrySet().forEachIndexed { index, entry ->
-                    val imgObj = entry.value.asJsonObject
-                    val fileName = imgObj.get("name")?.asString
-                    if (!fileName.isNullOrBlank()) {
-                        val imgUrl = "$CDN_BASE/uploads/images/series/$seriesId/$token/$fileName"
-                        pages.add(MangaPage(index = index, imageUrl = imgUrl))
+                imagesObj.entrySet()
+                    .sortedBy { it.key.toIntOrNull() ?: Int.MAX_VALUE }
+                    .forEachIndexed { index, entry ->
+                        val imgObj = entry.value.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEachIndexed
+                        val fileName = imgObj.get("name").asStringOrNull()
+                        if (!fileName.isNullOrBlank()) {
+                            val imgUrl = "$CDN_BASE/uploads/images/series/$seriesId/$token/$fileName"
+                            pages.add(MangaPage(index = index, imageUrl = imgUrl))
+                        }
                     }
-                }
             }
 
             if (pages.isEmpty()) {
@@ -185,11 +194,11 @@ class FlameComicsSource(
             val items = mutableListOf<Manga>()
             if (seriesArray != null) {
                 for (el in seriesArray) {
-                    val obj = el.asJsonObject
-                    val id = obj.get("series_id")?.asString ?: continue
-                    val title = obj.get("title")?.asString ?: continue
-                    val cover = obj.get("cover")?.asString?.let { "$CDN_BASE/uploads/images/series/$id/$it" }
-                    val typeStr = obj.get("type")?.asString.orEmpty()
+                    val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                    val id = obj.get("series_id").asStringOrNull() ?: continue
+                    val title = obj.get("title").asStringOrNull() ?: continue
+                    val cover = obj.get("cover").asStringOrNull()?.let { "$CDN_BASE/uploads/images/series/$id/$it" }
+                    val typeStr = obj.get("type").asStringOrNull().orEmpty()
 
                     val contentType = when {
                         "manhwa" in typeStr.lowercase(Locale.US) -> MangaContentType.MANHWA
@@ -218,13 +227,13 @@ class FlameComicsSource(
     }
 
     private fun parseChapters(seriesObj: JsonObject?, seriesId: String): List<MangaChapter> {
-        val chapterArray = seriesObj?.getAsJsonArray("chapters") ?: return emptyList()
+        val chapterArray = seriesObj?.get("chapters")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         val list = mutableListOf<MangaChapter>()
         for (el in chapterArray) {
-            val obj = el.asJsonObject
-            val chNumStr = obj.get("chapter")?.asString.orEmpty()
-            val chTitle = obj.get("title")?.asString.orEmpty()
-            val token = obj.get("token")?.asString.orEmpty()
+            val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val chNumStr = obj.get("chapter").asStringOrNull().orEmpty()
+            val chTitle = obj.get("title").asStringOrNull().orEmpty()
+            val token = obj.get("token").asStringOrNull().orEmpty()
             val chNum = chNumStr.toFloatOrNull()
 
             val displayName = buildString {
@@ -246,6 +255,9 @@ class FlameComicsSource(
         }
         return list
     }
+
+    private fun JsonElement?.asStringOrNull(): String? =
+        if (this != null && !isJsonNull && isJsonPrimitive) asString else null
 
     private fun extractNextData(html: String): JsonObject? {
         val match = Regex("""<script id="__NEXT_DATA__" type="application/json">([^<]+)</script>""").find(html)

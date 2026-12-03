@@ -12,8 +12,13 @@ import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.database.dao.*
 import com.erumi.nativeapp.core.database.entity.*
 import com.erumi.nativeapp.domain.model.DownloadStatus
+import com.google.gson.Gson
+import com.google.gson.reflect.TypeToken
 
 class DatabaseConverters {
+    private val gson = Gson()
+    private val stringListType = object : TypeToken<List<String>>() {}.type
+
     @TypeConverter
     fun fromDownloadStatus(status: DownloadStatus): String = status.name
 
@@ -26,13 +31,25 @@ class DatabaseConverters {
         }
     }
 
-    // A4: Room TypeConverter for List<String> to support clean collections
+    // A4: Room TypeConverter for List<String> using JSON array to safely preserve commas
     @TypeConverter
-    fun fromStringList(list: List<String>?): String = list?.joinToString(",") ?: ""
+    fun fromStringList(list: List<String>?): String {
+        if (list.isNullOrEmpty()) return "[]"
+        return gson.toJson(list)
+    }
 
     @TypeConverter
     fun toStringList(value: String?): List<String> {
-        return if (value.isNullOrBlank()) emptyList() else value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+        if (value.isNullOrBlank()) return emptyList()
+        val trimmed = value.trim()
+        if (trimmed.startsWith("[")) {
+            val parsed = runCatching {
+                gson.fromJson<List<String>>(trimmed, stringListType)
+                    ?.filter { it.isNotBlank() }
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return value.split(",").map { it.trim() }.filter { it.isNotEmpty() }
     }
 }
 

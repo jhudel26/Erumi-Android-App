@@ -25,6 +25,44 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
     override val name: String = "HiAnime"
     private val gson = Gson()
 
+    companion object {
+        private val SEARCH_PATTERN = Pattern.compile("""<h3 class="film-name">\s*<a href="[^"]*/([^"/]*)"\s*title="([^"]*)"""")
+        private val EP_HREF_PATTERN = Pattern.compile("""href="[^"]*\?ep=([0-9]+)"[^>]*data-number="([^"]+)"""")
+        private val EP_ALT_PATTERN = Pattern.compile("""data-number="([^"]+)"[\s\S]*?data-id="([^"]*)"""")
+        private val SRV_PATTERN = Pattern.compile(
+            """class="[^"]*server-item[^"]*"[^>]*data-type="([^"]*)"[\s\S]*?data-server-name="([^"]*)"[\s\S]*?data-hash="([^"]*)"""",
+            Pattern.CASE_INSENSITIVE
+        )
+        private val SRV_ALT_PATTERN = Pattern.compile(
+            """data-type="([^"]*)"[\s\S]*?data-server-name="([^"]*)"[\s\S]*?data-hash="([^"]*)"""",
+            Pattern.CASE_INSENSITIVE
+        )
+        private val BLOB_PATTERN = Pattern.compile("""window\.__P\s*=\s*"([^"]*)"""")
+        private val TRACK_PATTERN = Pattern.compile("""<track\b[^>]*src=["']([^"']+)["'][^>]*>""", Pattern.CASE_INSENSITIVE)
+        private val LABEL_PATTERN = Pattern.compile("""label=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE)
+        private val SRCLANG_PATTERN = Pattern.compile("""srclang=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE)
+    }
+
+    private fun com.google.gson.JsonElement?.asStringOrNull(): String? =
+        if (this != null && !isJsonNull && isJsonPrimitive) asString else null
+
+    private fun resolveSubtitleUrl(embedUrl: String, rawUrl: String): String {
+        val trimmed = rawUrl.trim()
+        return when {
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
+            trimmed.startsWith("//") -> "https:$trimmed"
+            else -> runCatching {
+                val u = URI(embedUrl)
+                val base = "${u.scheme}://${u.host}"
+                if (trimmed.startsWith("/")) "$base$trimmed"
+                else {
+                    val path = u.path?.substringBeforeLast("/") ?: ""
+                    "$base$path/$trimmed"
+                }
+            }.getOrDefault(trimmed)
+        }
+    }
+
     data class HiAnimeSearchResult(
         val id: String,
         val slug: String,
@@ -57,13 +95,12 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 .build()
 
             val html = client.newCall(request).execute().use { resp ->
-                resp.body?.string()
+                if (!resp.isSuccessful) null else resp.body?.string()
             } ?: return@withContext emptyList()
 
             android.util.Log.d("ErumiHiAnime", "HTML length: ${html.length}")
 
-            val pattern = Pattern.compile("""<h3 class="film-name">\s*<a href="[^"]*/([^"/]*)"\s*title="([^"]*)"""")
-            val matcher = pattern.matcher(html)
+            val matcher = SEARCH_PATTERN.matcher(html)
             val results = mutableListOf<HiAnimeSearchResult>()
             while (matcher.find()) {
                 val slug = matcher.group(1) ?: continue
@@ -79,6 +116,8 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
             android.util.Log.d("ErumiHiAnime", "Total results: ${results.size}")
             results
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ErumiHiAnime", "rawSearch error for query '$query': ${e.message}", e)
             emptyList()
@@ -113,13 +152,12 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 .build()
 
             var jsonStr = client.newCall(req).execute().use { resp ->
-                resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
             }
-            var root = gson.fromJson(jsonStr, JsonObject::class.java)
-            var epHtml = root?.get("html")?.asString.orEmpty()
+            var root = runCatching { gson.fromJson(jsonStr, JsonObject::class.java) }.getOrNull()
+            var epHtml = root?.get("html").asStringOrNull().orEmpty()
 
             if (epHtml.isBlank()) {
-                // Try ajax v2
                 epUrl = "${Constants.HIANIME_BASE_URL}/ajax/v2/episode/list/${best.id}"
                 req = Request.Builder()
                     .url(epUrl)
@@ -127,14 +165,13 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                     .header("Referer", "${Constants.HIANIME_BASE_URL}/watch/${best.slug}")
                     .build()
                 jsonStr = client.newCall(req).execute().use { resp ->
-                    resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful) "" else resp.body?.string().orEmpty()
                 }
-                root = gson.fromJson(jsonStr, JsonObject::class.java)
-                epHtml = root?.get("html")?.asString.orEmpty()
+                root = runCatching { gson.fromJson(jsonStr, JsonObject::class.java) }.getOrNull()
+                epHtml = root?.get("html").asStringOrNull().orEmpty()
             }
 
-            var epPattern = Pattern.compile("""href="[^"]*\?ep=([0-9]+)"[^>]*data-number="([^"]+)"""")
-            var matcher = epPattern.matcher(epHtml)
+            var matcher = EP_HREF_PATTERN.matcher(epHtml)
             val episodes = mutableListOf<Episode>()
 
             while (matcher.find()) {
@@ -145,8 +182,7 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
 
             if (episodes.isEmpty()) {
-                epPattern = Pattern.compile("""data-number="([^"]+)"[\s\S]*?data-id="([^"]*)"""")
-                matcher = epPattern.matcher(epHtml)
+                matcher = EP_ALT_PATTERN.matcher(epHtml)
                 while (matcher.find()) {
                     val numStr = matcher.group(1) ?: ""
                     val eid = matcher.group(2) ?: ""
@@ -156,6 +192,8 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
 
             episodes.sortedBy { it.episodeNumber }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ErumiHiAnime", "getEpisodes error for anime '$animeTitle': ${e.message}", e)
             emptyList()
@@ -169,7 +207,7 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
     ): StreamSource? = withContext(Dispatchers.IO) {
         val episodes = getEpisodes(animeTitle)
         val ep = episodes.firstOrNull { it.episodeNumber == episodeNumber }
-            ?: episodes.getOrNull(episodeNumber - 1)
+            ?: if (episodes.size == 1 && episodeNumber == 1) episodes.first() else null
             ?: return@withContext null
 
         val epId = ep.epId
@@ -184,15 +222,12 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 .build()
 
             val srvJson = client.newCall(reqSrv).execute().use { srvResp ->
-                gson.fromJson(srvResp.body?.string().orEmpty(), JsonObject::class.java)
+                if (!srvResp.isSuccessful) null
+                else runCatching { gson.fromJson(srvResp.body?.string().orEmpty(), JsonObject::class.java) }.getOrNull()
             }
-            val srvHtml = srvJson?.get("html")?.asString ?: ""
+            val srvHtml = srvJson?.get("html").asStringOrNull() ?: ""
 
-            val srvPattern = Pattern.compile(
-                """class="[^"]*server-item[^"]*"[^>]*data-type="([^"]*)"[\s\S]*?data-server-name="([^"]*)"[\s\S]*?data-hash="([^"]*)"""",
-                Pattern.CASE_INSENSITIVE
-            )
-            var srvMatcher = srvPattern.matcher(srvHtml)
+            var srvMatcher = SRV_PATTERN.matcher(srvHtml)
 
             data class Srv(val type: String, val name: String, val hash: String)
             val serverList = mutableListOf<Srv>()
@@ -204,11 +239,7 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
 
             if (serverList.isEmpty()) {
-                val altPattern = Pattern.compile(
-                    """data-type="([^"]*)"[\s\S]*?data-server-name="([^"]*)"[\s\S]*?data-hash="([^"]*)"""",
-                    Pattern.CASE_INSENSITIVE
-                )
-                srvMatcher = altPattern.matcher(srvHtml)
+                srvMatcher = SRV_ALT_PATTERN.matcher(srvHtml)
                 while (srvMatcher.find()) {
                     val stype = srvMatcher.group(1) ?: "sub"
                     val sname = srvMatcher.group(2) ?: ""
@@ -237,83 +268,61 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                         .build()
 
                     val embHtml = client.newCall(embReq).execute().use { embResp ->
-                        embResp.body?.string()
+                        if (!embResp.isSuccessful) null else embResp.body?.string()
                     } ?: continue
 
-                    val pBlob = Pattern.compile("""window\.__P\s*=\s*"([^"]*)"""")
-                    val mBlob = pBlob.matcher(embHtml)
+                    val mBlob = BLOB_PATTERN.matcher(embHtml)
                     if (mBlob.find()) {
                         val blob = mBlob.group(1) ?: continue
                         val decrypted = OtakuCipher.deobfuscate(blob)
-                        val decObj = gson.fromJson(decrypted, JsonObject::class.java)
-                        val src = decObj?.get("src")?.asString
+                        val decObj = runCatching { gson.fromJson(decrypted, JsonObject::class.java) }.getOrNull()
+                        val src = decObj?.get("src").asStringOrNull()
                         if (!src.isNullOrBlank()) {
                             val subtitles = mutableListOf<SubtitleTrack>()
-                            val tracksArray = decObj.getAsJsonArray("tracks") ?: decObj.getAsJsonArray("subtitles")
+                            val tracksArray = decObj?.get("tracks")?.takeIf { it.isJsonArray }?.asJsonArray
+                                ?: decObj?.get("subtitles")?.takeIf { it.isJsonArray }?.asJsonArray
                             tracksArray?.forEach { subElem ->
+                                if (!subElem.isJsonObject) return@forEach
                                 val subObj = subElem.asJsonObject
-                                val kind = subObj.get("kind")?.asString ?: "captions"
+                                val kind = subObj.get("kind").asStringOrNull() ?: "captions"
                                 if (kind.equals("thumbnails", ignoreCase = true)) return@forEach
-                                val subSrc = subObj.get("file")?.asString
-                                    ?: subObj.get("src")?.asString
-                                    ?: subObj.get("url")?.asString ?: ""
-                                val label = subObj.get("label")?.asString
-                                    ?: subObj.get("lang")?.asString
+                                val subSrc = subObj.get("file").asStringOrNull()
+                                    ?: subObj.get("src").asStringOrNull()
+                                    ?: subObj.get("url").asStringOrNull() ?: ""
+                                val label = subObj.get("label").asStringOrNull()
+                                    ?: subObj.get("lang").asStringOrNull()
                                     ?: "English"
-                                val lang = subObj.get("lang")?.asString
-                                    ?: subObj.get("srclang")?.asString
+                                val lang = subObj.get("lang").asStringOrNull()
+                                    ?: subObj.get("srclang").asStringOrNull()
                                     ?: label.take(2).lowercase()
                                 if (subSrc.isNotBlank()) {
-                                    // Convert relative URLs to absolute
-                                    val absoluteUrl = if (subSrc.startsWith("http")) {
-                                        subSrc
-                                    } else {
-                                        try {
-                                            val u = URI(embedUrl)
-                                            val base = "${u.scheme}://${u.host}"
-                                            if (subSrc.startsWith("/")) {
-                                                "$base$subSrc"
-                                            } else {
-                                                val path = u.path?.substringBeforeLast("/") ?: ""
-                                                "$base$path/$subSrc"
-                                            }
-                                        } catch (e: Exception) {
-                                            subSrc
-                                        }
-                                    }
-                                    subtitles.add(SubtitleTrack(label = label, url = absoluteUrl, language = lang))
+                                    subtitles.add(
+                                        SubtitleTrack(
+                                            label = label,
+                                            url = resolveSubtitleUrl(embedUrl, subSrc),
+                                            language = lang
+                                        )
+                                    )
                                 }
                             }
 
                             if (subtitles.isEmpty()) {
-                                val trackPattern = Pattern.compile("""<track\b[^>]*src=["']([^"']+)["'][^>]*>""", Pattern.CASE_INSENSITIVE)
-                                val tm = trackPattern.matcher(embHtml)
+                                val tm = TRACK_PATTERN.matcher(embHtml)
                                 while (tm.find()) {
                                     val tag = tm.group(0) ?: ""
                                     val srcTrack = tm.group(1) ?: continue
                                     if ("thumbnails" in tag.lowercase()) continue
-                                    val labelM = Pattern.compile("""label=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE).matcher(tag)
+                                    val labelM = LABEL_PATTERN.matcher(tag)
                                     val label = if (labelM.find()) labelM.group(1) ?: "English" else "English"
-                                    val langM = Pattern.compile("""srclang=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE).matcher(tag)
+                                    val langM = SRCLANG_PATTERN.matcher(tag)
                                     val lang = if (langM.find()) langM.group(1) ?: "en" else "en"
-                                    // Convert relative URLs to absolute
-                                    val absoluteUrl = if (srcTrack.startsWith("http")) {
-                                        srcTrack
-                                    } else {
-                                        try {
-                                            val u = URI(embedUrl)
-                                            val base = "${u.scheme}://${u.host}"
-                                            if (srcTrack.startsWith("/")) {
-                                                "$base$srcTrack"
-                                            } else {
-                                                val path = u.path?.substringBeforeLast("/") ?: ""
-                                                "$base$path/$srcTrack"
-                                            }
-                                        } catch (e: Exception) {
-                                            srcTrack
-                                        }
-                                    }
-                                    subtitles.add(SubtitleTrack(label = label, url = absoluteUrl, language = lang))
+                                    subtitles.add(
+                                        SubtitleTrack(
+                                            label = label,
+                                            url = resolveSubtitleUrl(embedUrl, srcTrack),
+                                            language = lang
+                                        )
+                                    )
                                 }
                             }
                             android.util.Log.d("ErumiSub", "HiAnime found ${subtitles.size} subtitles for ${ep.title}")
@@ -339,11 +348,15 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                             )
                         }
                     }
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     continue
                 }
             }
             null
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("ErumiHiAnime", "resolveStream error for '$animeTitle' ep $episodeNumber: ${e.message}", e)
             null

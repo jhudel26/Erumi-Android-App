@@ -7,6 +7,7 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.workDataOf
+import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.manga.data.local.MangaDatabase
 import com.erumi.nativeapp.manga.data.local.MangaDownloadEntity
 import com.erumi.nativeapp.manga.data.local.MangaPreferencesDataStore
@@ -20,7 +21,7 @@ import java.util.UUID
 
 class MangaDownloadManager(
     private val context: Context,
-    private val preferences: MangaPreferencesDataStore = MangaPreferencesDataStore(context)
+    private val preferences: MangaPreferencesDataStore = ErumiApplication.container(context).mangaPreferencesDataStore
 ) {
     private val db = MangaDatabase.getInstance(context)
 
@@ -53,7 +54,7 @@ class MangaDownloadManager(
             coverUrl = coverUrl,
             status = MangaDownloadStatus.QUEUED.name,
             progress = 0,
-            localDir = null,
+            localDir = existing?.localDir,
             error = null,
             createdAt = System.currentTimeMillis()
         )
@@ -72,7 +73,7 @@ class MangaDownloadManager(
 
         WorkManager.getInstance(context).enqueueUniqueWork(
             workName(id),
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.REPLACE,
             request
         )
         return id
@@ -80,12 +81,13 @@ class MangaDownloadManager(
 
     suspend fun cancel(downloadId: String) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(downloadId))
+        val existingDir = db.downloadDao().get(downloadId)?.localDir
         db.downloadDao().updateStatus(
             id = downloadId,
             status = MangaDownloadStatus.CANCELLED.name,
             progress = 0,
             error = "Cancelled",
-            localDir = null
+            localDir = existingDir
         )
     }
 

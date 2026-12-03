@@ -1,11 +1,13 @@
 package com.erumi.nativeapp.shared.ui.tour
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
@@ -41,68 +43,77 @@ enum class ErumiTourStep(
     val description: String,
     val targetKey: TourTargetKey?
 ) {
-    // --- ANIME TOUR ---
+    // --- UNIFIED TOUR ---
     ANIME_WELCOME(
         experience = ErumiExperience.ANIME,
         stepIndex = 0,
-        totalSteps = 6,
+        totalSteps = 7,
         section = "Welcome",
-        title = "Welcome to Erumi",
-        description = "Stream high-definition anime, track your watchlist, and download episodes for offline viewing.\n\nTake a quick guided tour to explore search, experience switching, and key playback settings!",
+        title = "Welcome to Erumi 2.0",
+        description = "Stream HD anime and read manhua, manhwa, and manga in one unified app — with Dark Cinema & Pure OLED themes, offline downloads, and smart resume.",
         targetKey = null
     ),
     ANIME_HOME_SEARCH(
         experience = ErumiExperience.ANIME,
         stepIndex = 1,
-        totalSteps = 6,
+        totalSteps = 7,
         section = "Home",
-        title = "Search Anime",
-        description = "Looking for something specific? Tap the search icon to find anime series, movies, and episodes, or filter by genres.",
+        title = "Unified Search",
+        description = "Search both anime and manhua in one bar with instant filtering, pagination, and recent search history.",
         targetKey = TourTargetKey.HOME_SEARCH
     ),
     ANIME_HOME_SWITCH(
         experience = ErumiExperience.ANIME,
         stepIndex = 2,
-        totalSteps = 6,
-        section = "Home",
-        title = "Switch Experience",
-        description = "Erumi includes both Anime and Manga! Tap this top switch icon anytime to jump between watching Anime and reading Manga / Manhua.",
+        totalSteps = 7,
+        section = "Navigation",
+        title = "Floating Navigation Bar",
+        description = "Switch effortlessly between your unified Home feed, Anime catalog, Manhua catalog, Library, and Settings.",
         targetKey = TourTargetKey.HOME_SWITCH
-    ),
-    ANIME_SETTINGS_PLAYBACK(
-        experience = ErumiExperience.ANIME,
-        stepIndex = 3,
-        totalSteps = 6,
-        section = "Settings",
-        title = "Playback Preferences",
-        description = "Customize your video playback: choose 1080p or 720p preferred quality, toggle auto-next episode, auto-skip intro sequences, and select Subbed or Dubbed audio.",
-        targetKey = TourTargetKey.ANIME_SETTINGS_PLAYBACK
-    ),
-    ANIME_SETTINGS_DOWNLOADS(
-        experience = ErumiExperience.ANIME,
-        stepIndex = 4,
-        totalSteps = 6,
-        section = "Settings",
-        title = "Offline Downloads",
-        description = "Manage mobile data usage: restrict downloading to Wi-Fi only, and enable background downloads to keep downloading when minimized.",
-        targetKey = TourTargetKey.ANIME_SETTINGS_DOWNLOADS
     ),
     ANIME_SETTINGS_EXPERIENCE(
         experience = ErumiExperience.ANIME,
-        stepIndex = 5,
-        totalSteps = 6,
+        stepIndex = 3,
+        totalSteps = 7,
         section = "Settings",
-        title = "Switch to Manhua in Settings",
-        description = "You can also switch over to the Manga & Manhua reading experience right here inside Settings with a single tap!",
+        title = "Dark Cinema & OLED Black",
+        description = "Switch live anytime between Deep Obsidian Dark Cinema and True #000000 OLED Black color surfaces.",
         targetKey = TourTargetKey.ANIME_SETTINGS_EXPERIENCE
+    ),
+    ANIME_SETTINGS_PLAYBACK(
+        experience = ErumiExperience.ANIME,
+        stepIndex = 4,
+        totalSteps = 7,
+        section = "Settings",
+        title = "Anime Playback Controls",
+        description = "Choose default resolution, Sub or Dub audio, subtitle language, auto-play next episode, and skip-intro timing.",
+        targetKey = TourTargetKey.ANIME_SETTINGS_PLAYBACK
+    ),
+    ANIME_SETTINGS_READER(
+        experience = ErumiExperience.ANIME,
+        stepIndex = 5,
+        totalSteps = 7,
+        section = "Settings",
+        title = "Manhua Catalog & Reader",
+        description = "Pick your manhua catalog source, switch vertical webtoon or horizontal paging, and tune image scaling & auto-save.",
+        targetKey = TourTargetKey.MANGA_SETTINGS_READER
+    ),
+    ANIME_SETTINGS_DOWNLOADS(
+        experience = ErumiExperience.ANIME,
+        stepIndex = 6,
+        totalSteps = 7,
+        section = "Settings",
+        title = "Offline Downloads",
+        description = "Enable Wi-Fi only downloads and allow unrestricted background activity so episodes and chapters finish reliably.",
+        targetKey = TourTargetKey.ANIME_SETTINGS_DOWNLOADS
     ),
     ANIME_SETTINGS_STORAGE(
         experience = ErumiExperience.ANIME,
-        stepIndex = 6,
-        totalSteps = 6,
+        stepIndex = 7,
+        totalSteps = 7,
         section = "Settings",
         title = "Storage & Tour Replay",
-        description = "Clear cached posters to free up storage space. You can also replay this guided tour whenever you like from Help & Tutorial!",
+        description = "Clear cached artwork or reading history anytime, check for newer app releases, or replay this walkthrough.",
         targetKey = TourTargetKey.ANIME_SETTINGS_STORAGE
     ),
 
@@ -193,6 +204,7 @@ class ErumiTourState(
         if (navController != null && navController.currentDestination?.route != homeRoute) {
             navController.navigate(homeRoute) {
                 popUpTo(homeRoute) { inclusive = false }
+                launchSingleTop = true
             }
         }
         currentStep = if (experience == ErumiExperience.ANIME) ErumiTourStep.ANIME_WELCOME else ErumiTourStep.MANGA_WELCOME
@@ -200,16 +212,19 @@ class ErumiTourState(
 
     fun next(navController: NavController) {
         val nextStep = when (currentStep) {
-            // Anime flow
+            // Unified Tour Flow
             ErumiTourStep.ANIME_WELCOME -> ErumiTourStep.ANIME_HOME_SEARCH
             ErumiTourStep.ANIME_HOME_SEARCH -> ErumiTourStep.ANIME_HOME_SWITCH
             ErumiTourStep.ANIME_HOME_SWITCH -> {
-                navController.navigate(Screen.Settings.route)
-                ErumiTourStep.ANIME_SETTINGS_PLAYBACK
+                navController.navigate(Screen.Settings.route) {
+                    launchSingleTop = true
+                }
+                ErumiTourStep.ANIME_SETTINGS_EXPERIENCE
             }
-            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> ErumiTourStep.ANIME_SETTINGS_DOWNLOADS
-            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> ErumiTourStep.ANIME_SETTINGS_EXPERIENCE
-            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> ErumiTourStep.ANIME_SETTINGS_STORAGE
+            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> ErumiTourStep.ANIME_SETTINGS_PLAYBACK
+            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> ErumiTourStep.ANIME_SETTINGS_READER
+            ErumiTourStep.ANIME_SETTINGS_READER -> ErumiTourStep.ANIME_SETTINGS_DOWNLOADS
+            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> ErumiTourStep.ANIME_SETTINGS_STORAGE
             ErumiTourStep.ANIME_SETTINGS_STORAGE -> {
                 finish(navController)
                 null
@@ -236,15 +251,16 @@ class ErumiTourState(
 
     fun previous(navController: NavController) {
         val prevStep = when (currentStep) {
-            // Anime flow
+            // Unified Tour Flow
             ErumiTourStep.ANIME_HOME_SWITCH -> ErumiTourStep.ANIME_HOME_SEARCH
-            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> {
+            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> {
                 navController.popBackStack(Screen.Home.route, false)
                 ErumiTourStep.ANIME_HOME_SWITCH
             }
-            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> ErumiTourStep.ANIME_SETTINGS_PLAYBACK
-            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> ErumiTourStep.ANIME_SETTINGS_DOWNLOADS
-            ErumiTourStep.ANIME_SETTINGS_STORAGE -> ErumiTourStep.ANIME_SETTINGS_EXPERIENCE
+            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> ErumiTourStep.ANIME_SETTINGS_EXPERIENCE
+            ErumiTourStep.ANIME_SETTINGS_READER -> ErumiTourStep.ANIME_SETTINGS_PLAYBACK
+            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> ErumiTourStep.ANIME_SETTINGS_READER
+            ErumiTourStep.ANIME_SETTINGS_STORAGE -> ErumiTourStep.ANIME_SETTINGS_DOWNLOADS
 
             // Manga flow
             ErumiTourStep.MANGA_HOME_SWITCH -> ErumiTourStep.MANGA_HOME_SEARCH
@@ -269,10 +285,12 @@ class ErumiTourState(
 
     fun finish(navController: NavController) {
         currentStep = null
+        targets.clear()
         val homeRoute = if (experience == ErumiExperience.ANIME) Screen.Home.route else MangaScreen.Home.route
         if (navController.currentDestination?.route != homeRoute) {
             navController.navigate(homeRoute) {
                 popUpTo(homeRoute) { inclusive = false }
+                launchSingleTop = true
             }
         }
         onCompletedCallback()
@@ -286,12 +304,18 @@ fun rememberErumiTourState(
     experience: ErumiExperience,
     onCompleted: () -> Unit = {}
 ): ErumiTourState {
-    return remember(experience) { ErumiTourState(experience, onCompleted) }
+    val latestOnCompleted by rememberUpdatedState(onCompleted)
+    return remember(experience) { ErumiTourState(experience) { latestOnCompleted() } }
 }
 
 @Composable
 fun Modifier.tourHighlight(key: TourTargetKey): Modifier {
     val tourState = LocalErumiTourState.current ?: return this
+    DisposableEffect(tourState, key) {
+        onDispose {
+            tourState.targets.remove(key)
+        }
+    }
     return this.onGloballyPositioned { coordinates ->
         if (coordinates.isAttached) {
             tourState.registerTarget(key, coordinates.boundsInWindow())

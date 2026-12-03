@@ -45,7 +45,7 @@ class UserPreferencesDataStore(private val context: Context) {
                 skipIntro = preferences[PreferencesKeys.SKIP_INTRO] ?: Constants.DEFAULT_SKIP_INTRO,
                 skipIntroSeconds = preferences[PreferencesKeys.SKIP_INTRO_SECONDS] ?: Constants.DEFAULT_SKIP_INTRO_SECONDS,
                 wifiOnlyDownloads = preferences[PreferencesKeys.WIFI_ONLY_DOWNLOADS] ?: false,
-                appTheme = preferences[PreferencesKeys.APP_THEME] ?: "Dark Cinema"
+                appTheme = preferences[PreferencesKeys.APP_THEME] ?: Constants.DEFAULT_APP_THEME
             )
         }
 

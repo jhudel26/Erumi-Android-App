@@ -1,53 +1,65 @@
 package com.erumi.nativeapp.features.settings
 
+import android.content.Intent
+import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BatteryChargingFull
-import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.BookmarkAdded
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FastForward
-import androidx.compose.material.icons.filled.Headphones
+import androidx.compose.material.icons.filled.Fullscreen
 import androidx.compose.material.icons.filled.HighQuality
 import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.RecordVoiceOver
+import androidx.compose.material.icons.filled.Subtitles
+import androidx.compose.material.icons.filled.SwapHoriz
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.ui.platform.LocalContext
-import com.erumi.nativeapp.core.updater.UpdateManager
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,359 +71,744 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.erumi.nativeapp.BuildConfig
+import com.erumi.nativeapp.core.common.Constants
+import com.erumi.nativeapp.core.updater.UpdateManager
+import com.erumi.nativeapp.manga.data.sources.MangaSourceManager
+import com.erumi.nativeapp.manga.domain.models.MangaImageScale
+import com.erumi.nativeapp.manga.domain.models.MangaReadingDirection
+import com.erumi.nativeapp.manga.domain.models.MangaReadingMode
+import com.erumi.nativeapp.manga.presentation.settings.MangaSettingsViewModel
 import com.erumi.nativeapp.shared.ui.tour.ErumiTourStep
 import com.erumi.nativeapp.shared.ui.tour.LocalErumiTourState
 import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
 import com.erumi.nativeapp.shared.ui.tour.tourHighlight
 import com.erumi.nativeapp.ui.theme.ErumiBackground
-import com.erumi.nativeapp.ui.theme.ErumiBorder
+import com.erumi.nativeapp.ui.theme.ErumiCardBg
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
+import com.erumi.nativeapp.ui.theme.ErumiError
+import com.erumi.nativeapp.ui.theme.ErumiHairline
+import com.erumi.nativeapp.ui.theme.ErumiMuted
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
-import com.erumi.nativeapp.ui.theme.ErumiSecondary
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
-import com.erumi.nativeapp.ui.theme.ErumiSurface
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
-    onRequestBatteryOptimization: (android.content.Intent) -> Unit = {},
-    onSwitchToManga: () -> Unit = {},
+    mangaViewModel: MangaSettingsViewModel = viewModel(),
+    onRequestBatteryOptimization: (Intent) -> Unit = {},
     onReplayTour: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings = state.settings
+    val mangaReader by mangaViewModel.readerSettings.collectAsState()
+    val mangaDownloads by mangaViewModel.downloadSettings.collectAsState()
+    val activeSourceId by mangaViewModel.activeSourceId.collectAsState()
+    val sources = mangaViewModel.sources
 
-    var showQualityDialog by remember { mutableStateOf(false) }
-    var showTutorial by remember { mutableStateOf(false) }
+    val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val listState = rememberLazyListState()
     val tourState = LocalErumiTourState.current
 
     LaunchedEffect(tourState?.currentStep) {
-        when (tourState?.currentStep) {
-            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> listState.animateScrollToItem(0)
-            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> listState.animateScrollToItem(1)
-            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> listState.animateScrollToItem(3)
-            ErumiTourStep.ANIME_SETTINGS_STORAGE -> listState.animateScrollToItem(2)
-            else -> Unit
+        val targetIndex = when (tourState?.currentStep) {
+            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> 1
+            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> 2
+            ErumiTourStep.ANIME_SETTINGS_READER -> 3
+            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> 4
+            ErumiTourStep.ANIME_SETTINGS_STORAGE -> 5
+            else -> null
+        }
+        if (targetIndex != null) {
+            listState.animateScrollToItem(targetIndex)
         }
     }
 
-    // Show snackbar when cache cleared message arrives
+    var showQualityDialog by remember { mutableStateOf(false) }
+    var showAudioDialog by remember { mutableStateOf(false) }
+    var showSubtitleDialog by remember { mutableStateOf(false) }
+    var showSkipSecondsDialog by remember { mutableStateOf(false) }
+    var showSourceDialog by remember { mutableStateOf(false) }
+    var showReadingModeDialog by remember { mutableStateOf(false) }
+    var showDirectionDialog by remember { mutableStateOf(false) }
+    var showScaleDialog by remember { mutableStateOf(false) }
+    var showClearMangaHistoryDialog by remember { mutableStateOf(false) }
+
     LaunchedEffect(state.cacheClearedMessage) {
         state.cacheClearedMessage?.let { msg ->
-            scope.launch {
-                snackbarHostState.showSnackbar(message = msg, duration = SnackbarDuration.Short)
-                viewModel.dismissCacheMessage()
-            }
+            snackbarHostState.showSnackbar(msg, duration = SnackbarDuration.Short)
+            viewModel.dismissCacheMessage()
+        }
+    }
+
+    val activeSourceName = remember(activeSourceId, sources) {
+        if (activeSourceId == MangaSourceManager.AUTO_SOURCE_ID) {
+            "Auto (All Sources)"
+        } else {
+            sources.firstOrNull { it.id == activeSourceId }?.name ?: activeSourceId
         }
     }
 
     Scaffold(
         containerColor = ErumiBackground,
-        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(text = "Settings", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold))
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = ErumiBackground)
-            )
-        }
-    ) { padding ->
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+        snackbarHost = { SnackbarHost(snackbarHostState) }
+    ) { innerPadding ->
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(padding)
-                .padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 0.dp, bottom = 80.dp)
+                .padding(innerPadding)
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            // PLAYER SETTINGS
-            item {
-                SettingsSection(
-                    title = "PLAYBACK",
-                    modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_PLAYBACK)
-                ) {
-                    SettingsItem(
-                        icon = Icons.Default.HighQuality,
-                        title = "Preferred Quality",
-                        subtitle = settings.preferredQuality,
-                        onClick = { showQualityDialog = true }
+            // Editorial Header
+            item(key = "hdr_settings") {
+                Column {
+                    Text(
+                        text = "Settings",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = ErumiPrimaryText
                     )
-                    HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    SettingsSwitchItem(
-                        icon = Icons.Default.SkipNext,
-                        title = "Auto-Next Episode",
-                        subtitle = "Automatically play the next episode when current ends",
-                        checked = settings.autoNextEpisode,
-                        onCheckedChange = { viewModel.setAutoNext(it) }
-                    )
-                    HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    SettingsSwitchItem(
-                        icon = Icons.Default.FastForward,
-                        title = "Skip Intro Automatically",
-                        subtitle = "Show 85-second intro skip shortcut",
-                        checked = settings.skipIntro,
-                        onCheckedChange = { viewModel.setSkipIntro(it) }
-                    )
-                    HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    SettingsItem(
-                        icon = Icons.Default.Headphones,
-                        title = "Default Audio",
-                        subtitle = if (settings.defaultAudio == "sub") "Japanese (Subbed)" else "English (Dubbed)",
-                        onClick = {
-                            viewModel.setDefaultAudio(if (settings.defaultAudio == "sub") "dub" else "sub")
-                        }
+                    Text(
+                        text = "Appearance, Playback, Reader & Offline Controls",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ErumiMuted
                     )
                 }
             }
 
-            // DOWNLOADS
-            item {
-                SettingsSection(
-                    title = "DOWNLOADS",
-                    modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_DOWNLOADS)
-                ) {
-                    SettingsSwitchItem(
-                        icon = Icons.Default.Wifi,
-                        title = "Download Over Wi-Fi Only",
-                        subtitle = "Prevent downloads on cellular mobile data",
-                        checked = settings.wifiOnlyDownloads,
-                        onCheckedChange = { viewModel.setWifiOnlyDownloads(it) }
-                    )
-                    HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M) {
-                        SettingsItem(
-                            icon = Icons.Default.BatteryChargingFull,
-                            title = "Background Downloads",
-                            subtitle = if (state.isIgnoringBatteryOptimizations) {
-                                "Downloads continue when app is minimized"
-                            } else {
-                                "Enable for uninterrupted background downloads"
-                            },
-                            onClick = {
-                                if (!state.isIgnoringBatteryOptimizations) {
-                                    val intent = viewModel.requestBatteryOptimization()
-                                    if (intent != null) {
-                                        onRequestBatteryOptimization(intent)
-                                    }
+            // 1. Appearance (Live Dark Cinema / OLED Black Theme Switcher)
+            item(key = "sec_appearance") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("APPEARANCE")
+                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_EXPERIENCE)) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Palette,
+                                    contentDescription = null,
+                                    tint = ErumiPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = "Color Surface",
+                                        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                        color = ErumiPrimaryText
+                                    )
+                                    Text(
+                                        text = "Switch instantly between Dark Cinema and true OLED Black",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = ErumiMuted
+                                    )
                                 }
                             }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ThemePresetCard(
+                                    title = "Dark Cinema",
+                                    subtitle = "Deep Obsidian",
+                                    canvasPreview = Color(0xFF0A0D12),
+                                    surfacePreview = Color(0xFF171E28),
+                                    accentPreview = Color(0xFF14B8A6),
+                                    selected = settings.appTheme != Constants.THEME_OLED_BLACK,
+                                    onClick = { viewModel.setAppTheme(Constants.THEME_DARK_CINEMA) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ThemePresetCard(
+                                    title = "OLED Black",
+                                    subtitle = "Pure #000000",
+                                    canvasPreview = Color(0xFF000000),
+                                    surfacePreview = Color(0xFF101318),
+                                    accentPreview = Color(0xFF2DD4BF),
+                                    selected = settings.appTheme == Constants.THEME_OLED_BLACK,
+                                    onClick = { viewModel.setAppTheme(Constants.THEME_OLED_BLACK) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. Anime Playback
+            item(key = "sec_anime_playback") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("ANIME PLAYBACK")
+                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_PLAYBACK)) {
+                        SettingsItem(
+                            icon = Icons.Default.HighQuality,
+                            title = "Preferred Quality",
+                            subtitle = settings.preferredQuality,
+                            onClick = { showQualityDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.RecordVoiceOver,
+                            title = "Default Audio Track",
+                            subtitle = if (settings.defaultAudio == "dub") "English Dub" else "Japanese Sub",
+                            onClick = { showAudioDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.Subtitles,
+                            title = "Subtitle Language",
+                            subtitle = settings.defaultSubtitleLang.uppercase(),
+                            onClick = { showSubtitleDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsSwitchItem(
+                            icon = Icons.Default.PlayArrow,
+                            title = "Auto-Play Next Episode",
+                            subtitle = "Automatically advance when an episode finishes",
+                            checked = settings.autoNextEpisode,
+                            onCheckedChange = { viewModel.setAutoNext(it) }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsSwitchItem(
+                            icon = Icons.Default.FastForward,
+                            title = "Show Skip Intro Button",
+                            subtitle = "Quick jump forward past opening credits",
+                            checked = settings.skipIntro,
+                            onCheckedChange = { viewModel.setSkipIntro(it) }
+                        )
+                        if (settings.skipIntro) {
+                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                            SettingsItem(
+                                icon = Icons.Default.FastForward,
+                                title = "Skip Intro Duration",
+                                subtitle = "${settings.skipIntroSeconds} seconds",
+                                onClick = { showSkipSecondsDialog = true }
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3. Manhua Reader & Catalog Source
+            item(key = "sec_manhua_reader") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("MANHUA READER & CATALOG")
+                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_READER)) {
+                        SettingsItem(
+                            icon = Icons.Default.Public,
+                            title = "Catalog Source",
+                            subtitle = activeSourceName,
+                            onClick = { showSourceDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.AutoMirrored.Filled.MenuBook,
+                            title = "Reading Mode",
+                            subtitle = when (mangaReader.readingMode) {
+                                MangaReadingMode.VERTICAL -> "Vertical Scroll (Webtoon)"
+                                MangaReadingMode.HORIZONTAL -> "Horizontal Paged"
+                            },
+                            onClick = { showReadingModeDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.SwapHoriz,
+                            title = "Reading Direction",
+                            subtitle = when (mangaReader.readingDirection) {
+                                MangaReadingDirection.LTR -> "Left to Right"
+                                MangaReadingDirection.RTL -> "Right to Left (Manga)"
+                            },
+                            onClick = { showDirectionDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.AspectRatio,
+                            title = "Image Scaling",
+                            subtitle = when (mangaReader.imageScale) {
+                                MangaImageScale.FIT_WIDTH -> "Fit Width"
+                                MangaImageScale.FIT_HEIGHT -> "Fit Height"
+                                MangaImageScale.ORIGINAL -> "Original Size"
+                            },
+                            onClick = { showScaleDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsSwitchItem(
+                            icon = Icons.Default.Fullscreen,
+                            title = "Fullscreen Reader",
+                            subtitle = "Hide system bars while reading chapters",
+                            checked = mangaReader.fullscreen,
+                            onCheckedChange = { mangaViewModel.updateReader(mangaReader.copy(fullscreen = it)) }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsSwitchItem(
+                            icon = Icons.Default.BookmarkAdded,
+                            title = "Auto-Save Reading Progress",
+                            subtitle = "Remember last opened chapter and page",
+                            checked = mangaReader.autoSaveProgress,
+                            onCheckedChange = { mangaViewModel.updateReader(mangaReader.copy(autoSaveProgress = it)) }
                         )
                     }
                 }
             }
 
-            // STORAGE & CACHE
-            item {
-                SettingsSection(
-                    title = "STORAGE",
-                    modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_STORAGE)
-                ) {
-                    SettingsItem(
-                        icon = Icons.Default.CleaningServices,
-                        title = "Clear Image Cache",
-                        subtitle = "Free up memory and disk cache for posters & banners",
-                        onClick = { viewModel.clearImageCache() }
-                    )
-                }
-            }
-
-            // EXPERIENCE (Switch button in Settings)
-            item {
-                SettingsSection(
-                    title = "EXPERIENCE",
-                    modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_EXPERIENCE)
-                ) {
-                    SettingsItem(
-                        icon = Icons.AutoMirrored.Filled.MenuBook,
-                        title = "Switch to Manhua",
-                        subtitle = "Read Manhua, Manhwa, and Manga",
-                        onClick = onSwitchToManga
-                    )
-                }
-            }
-
-            // ABOUT
-            item {
-                val context = LocalContext.current
-                SettingsSection(title = "ABOUT ERUMI") {
-                    SettingsItem(
-                        icon = Icons.Default.Info,
-                        title = "App Version",
-                        subtitle = "Erumi v${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})"
-                    )
-                    HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    SettingsItem(
-                        icon = Icons.Default.SystemUpdate,
-                        title = "Check for Updates",
-                        subtitle = "Check Cloudflare R2 for a newer release",
-                        onClick = { UpdateManager.getInstance(context).checkForUpdates(force = true) }
-                    )
-                    HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    SettingsItem(
-                        icon = Icons.Default.Code,
-                        title = "Architecture",
-                        subtitle = "100% Native Kotlin \u2022 Jetpack Compose \u2022 Media3"
-                    )
-                }
-            }
-
-            // HELP & TUTORIAL
-            item {
-                SettingsSection(title = "HELP & TUTORIAL") {
-                    SettingsItem(
-                        icon = Icons.AutoMirrored.Filled.HelpOutline,
-                        title = "App Tour & Walkthrough",
-                        subtitle = "Replay the feature guide for Anime screens and streaming",
-                        onClick = {
-                            if (onReplayTour != null) {
-                                onReplayTour()
-                            } else {
-                                showTutorial = true
+            // 4. Downloads & Background Permissions
+            item(key = "sec_downloads") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("DOWNLOADS")
+                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_DOWNLOADS)) {
+                        SettingsSwitchItem(
+                            icon = Icons.Default.Wifi,
+                            title = "Download Over Wi-Fi Only",
+                            subtitle = "Prevent episode & chapter downloads on mobile data",
+                            checked = settings.wifiOnlyDownloads,
+                            onCheckedChange = { enabled ->
+                                viewModel.setWifiOnlyDownloads(enabled)
+                                mangaViewModel.updateDownloads(mangaDownloads.copy(wifiOnly = enabled))
                             }
-                        }
-                    )
-                }
-            }
-        }
-
-        if (showTutorial) {
-            com.erumi.nativeapp.shared.ui.components.ExperienceTutorialDialog(
-                experience = com.erumi.nativeapp.manga.data.local.ErumiExperience.ANIME,
-                onDismiss = { showTutorial = false }
-            )
-        }
-
-        // Quality Dialog
-        if (showQualityDialog) {
-            val qualities = listOf("1080p", "720p", "Auto")
-            AlertDialog(
-                onDismissRequest = { showQualityDialog = false },
-                title = { Text(text = "Preferred Video Quality", color = ErumiPrimaryText) },
-                text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        qualities.forEach { q ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable {
-                                        viewModel.setPreferredQuality(q)
-                                        showQualityDialog = false
-                                    }
-                                    .padding(vertical = 8.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(text = q, color = ErumiPrimaryText)
-                                if (settings.preferredQuality == q) {
-                                    Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = ErumiPrimary)
+                        )
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                            SettingsItem(
+                                icon = Icons.Default.BatteryChargingFull,
+                                title = "Unrestricted Background Downloads",
+                                subtitle = "Exempt Erumi from battery optimization",
+                                onClick = {
+                                    viewModel.requestBatteryOptimization()?.let(onRequestBatteryOptimization)
+                                        ?: scope.launch {
+                                            snackbarHostState.showSnackbar("Battery optimization is already unrestricted.")
+                                        }
                                 }
-                            }
+                            )
                         }
                     }
-                },
-                confirmButton = {
-                    TextButton(onClick = { showQualityDialog = false }) {
-                        Text(text = "Done", color = ErumiPrimary)
+                }
+            }
+
+            // 5. Storage & Cache
+            item(key = "sec_storage") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("STORAGE & HISTORY")
+                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_STORAGE)) {
+                        SettingsItem(
+                            icon = Icons.Default.CleaningServices,
+                            title = "Clear Image Cache",
+                            subtitle = "Free up memory and disk cache for posters & banners",
+                            onClick = { viewModel.clearImageCache() }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.DeleteSweep,
+                            title = "Clear Manhua Reading History",
+                            subtitle = "Remove saved chapter and page progress logs",
+                            onClick = { showClearMangaHistoryDialog = true }
+                        )
                     }
-                },
-                containerColor = ErumiElevatedSurface
-            )
+                }
+            }
+
+            // 6. Help & About
+            item(key = "sec_about") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("ABOUT ERUMI")
+                    SettingsCard {
+                        SettingsItem(
+                            icon = Icons.Default.Info,
+                            title = "App Version",
+                            subtitle = "Erumi v${BuildConfig.VERSION_NAME}"
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.SystemUpdate,
+                            title = "Check for Updates",
+                            subtitle = "Check for a newer release",
+                            onClick = { UpdateManager.getInstance(context).checkForUpdates(force = true) }
+                        )
+                        if (onReplayTour != null) {
+                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                            SettingsItem(
+                                icon = Icons.AutoMirrored.Filled.HelpOutline,
+                                title = "Replay Guided Tour",
+                                subtitle = "Walk through Erumi's unified controls",
+                                onClick = onReplayTour
+                            )
+                        }
+                    }
+                }
+            }
+
+            item { Spacer(modifier = Modifier.height(92.dp)) }
+        }
+    }
+
+    // Selection Dialogs
+    if (showQualityDialog) {
+        OptionPickerDialog(
+            title = "Preferred Quality",
+            options = listOf("1080p", "720p", "480p", "360p").map { it to it },
+            selectedValue = settings.preferredQuality,
+            onSelect = {
+                viewModel.setPreferredQuality(it)
+                showQualityDialog = false
+            },
+            onDismiss = { showQualityDialog = false }
+        )
+    }
+
+    if (showAudioDialog) {
+        OptionPickerDialog(
+            title = "Default Audio",
+            options = listOf("sub" to "Japanese (Subbed)", "dub" to "English (Dubbed)"),
+            selectedValue = settings.defaultAudio,
+            onSelect = {
+                viewModel.setDefaultAudio(it)
+                showAudioDialog = false
+            },
+            onDismiss = { showAudioDialog = false }
+        )
+    }
+
+    if (showSubtitleDialog) {
+        OptionPickerDialog(
+            title = "Default Subtitle Language",
+            options = listOf(
+                "en" to "English",
+                "es" to "Spanish",
+                "fr" to "French",
+                "de" to "German",
+                "pt" to "Portuguese",
+                "ar" to "Arabic",
+                "id" to "Indonesian",
+                "off" to "Disabled"
+            ),
+            selectedValue = settings.defaultSubtitleLang,
+            onSelect = {
+                viewModel.setDefaultSubtitleLang(it)
+                showSubtitleDialog = false
+            },
+            onDismiss = { showSubtitleDialog = false }
+        )
+    }
+
+    if (showSkipSecondsDialog) {
+        OptionPickerDialog(
+            title = "Skip Intro Duration",
+            options = listOf(60, 75, 85, 90, 105).map { it to "$it seconds" },
+            selectedValue = settings.skipIntroSeconds,
+            onSelect = {
+                viewModel.setSkipIntroSeconds(it)
+                showSkipSecondsDialog = false
+            },
+            onDismiss = { showSkipSecondsDialog = false }
+        )
+    }
+
+    if (showSourceDialog) {
+        val sourceOptions = buildList {
+            add(MangaSourceManager.AUTO_SOURCE_ID to "Auto (All Sources)")
+            sources.forEach { add(it.id to "${it.name} (${it.baseUrl.removePrefix("https://")})") }
+        }
+        OptionPickerDialog(
+            title = "Manhua Catalog Source",
+            options = sourceOptions,
+            selectedValue = activeSourceId,
+            onSelect = {
+                mangaViewModel.setActiveSource(it)
+                showSourceDialog = false
+            },
+            onDismiss = { showSourceDialog = false }
+        )
+    }
+
+    if (showReadingModeDialog) {
+        OptionPickerDialog(
+            title = "Reading Mode",
+            options = listOf(
+                MangaReadingMode.VERTICAL to "Vertical Scroll (Webtoon)",
+                MangaReadingMode.HORIZONTAL to "Horizontal Paged"
+            ),
+            selectedValue = mangaReader.readingMode,
+            onSelect = {
+                mangaViewModel.updateReader(mangaReader.copy(readingMode = it))
+                showReadingModeDialog = false
+            },
+            onDismiss = { showReadingModeDialog = false }
+        )
+    }
+
+    if (showDirectionDialog) {
+        OptionPickerDialog(
+            title = "Reading Direction",
+            options = listOf(
+                MangaReadingDirection.LTR to "Left to Right",
+                MangaReadingDirection.RTL to "Right to Left (Manga)"
+            ),
+            selectedValue = mangaReader.readingDirection,
+            onSelect = {
+                mangaViewModel.updateReader(mangaReader.copy(readingDirection = it))
+                showDirectionDialog = false
+            },
+            onDismiss = { showDirectionDialog = false }
+        )
+    }
+
+    if (showScaleDialog) {
+        OptionPickerDialog(
+            title = "Image Scaling",
+            options = listOf(
+                MangaImageScale.FIT_WIDTH to "Fit Width",
+                MangaImageScale.FIT_HEIGHT to "Fit Height",
+                MangaImageScale.ORIGINAL to "Original Size"
+            ),
+            selectedValue = mangaReader.imageScale,
+            onSelect = {
+                mangaViewModel.updateReader(mangaReader.copy(imageScale = it))
+                showScaleDialog = false
+            },
+            onDismiss = { showScaleDialog = false }
+        )
+    }
+
+    if (showClearMangaHistoryDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearMangaHistoryDialog = false },
+            containerColor = ErumiElevatedSurface,
+            titleContentColor = ErumiPrimaryText,
+            textContentColor = ErumiSecondaryText,
+            title = { Text("Clear Reading History", style = MaterialTheme.typography.titleMedium) },
+            text = { Text("Clear all saved manhua reading progress and history entries?") },
+            confirmButton = {
+                TextButton(onClick = {
+                    mangaViewModel.clearHistory()
+                    showClearMangaHistoryDialog = false
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Manhua reading history cleared.")
+                    }
+                }) {
+                    Text("Clear", color = ErumiError, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearMangaHistoryDialog = false }) {
+                    Text("Cancel", color = ErumiSecondaryText)
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun ThemePresetCard(
+    title: String,
+    subtitle: String,
+    canvasPreview: Color,
+    surfacePreview: Color,
+    accentPreview: Color,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = if (selected) ErumiPrimary else ErumiHairline
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ErumiCardBg,
+        modifier = modifier
+            .border(if (selected) 1.5.dp else 0.5.dp, borderColor, RoundedCornerShape(12.dp))
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            // Color swatch preview bar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(canvasPreview)
+                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
+                    .padding(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(26.dp)
+                            .height(14.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(surfacePreview)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(12.dp)
+                            .clip(CircleShape)
+                            .background(accentPreview)
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = ErumiPrimaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = ErumiMuted,
+                        maxLines = 1
+                    )
+                }
+                if (selected) {
+                    Icon(
+                        imageVector = Icons.Default.CheckCircle,
+                        contentDescription = "Active theme",
+                        tint = ErumiPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-fun SettingsSection(
-    title: String,
+private fun SettingsSectionHeader(title: String) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+        color = ErumiPrimary,
+        modifier = Modifier.padding(horizontal = 4.dp)
+    )
+}
+
+@Composable
+private fun SettingsCard(
     modifier: Modifier = Modifier,
-    content: @Composable ColumnScope.() -> Unit
+    content: @Composable () -> Unit
 ) {
-    Column(modifier = modifier) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelMedium.copy(
-                fontWeight = FontWeight.Bold,
-                color = ErumiPrimary
-            ),
-            modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
-        )
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(ErumiSurface)
-                .padding(vertical = 4.dp),
-            content = content
-        )
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = ErumiCardBg,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(0.5.dp, ErumiHairline, RoundedCornerShape(14.dp))
+    ) {
+        Column {
+            content()
+        }
     }
 }
 
 @Composable
-fun SettingsItem(
+private fun SettingsItem(
     icon: ImageVector,
     title: String,
-    subtitle: String? = null,
+    subtitle: String,
     onClick: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .let { if (onClick != null) it.clickable(onClick = onClick) else it }
+            .padding(horizontal = 14.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Icon(imageVector = icon, contentDescription = null, tint = ErumiSecondary, modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.width(14.dp))
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ErumiPrimary,
+            modifier = Modifier.size(20.dp)
+        )
         Column(modifier = Modifier.weight(1f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge.copy(color = ErumiPrimaryText))
-            subtitle?.let {
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(text = it, style = MaterialTheme.typography.bodySmall.copy(color = ErumiSecondaryText))
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ErumiPrimaryText
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = ErumiMuted,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (onClick != null) {
+            Icon(
+                imageVector = Icons.Default.ChevronRight,
+                contentDescription = null,
+                tint = ErumiMuted,
+                modifier = Modifier.size(18.dp)
+            )
         }
     }
 }
 
 @Composable
-fun SettingsSwitchItem(
+private fun SettingsSwitchItem(
     icon: ImageVector,
     title: String,
-    subtitle: String? = null,
+    subtitle: String,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 14.dp, vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Row(
-            modifier = Modifier.weight(1f),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(imageVector = icon, contentDescription = null, tint = ErumiSecondary, modifier = Modifier.size(22.dp))
-            Spacer(modifier = Modifier.width(14.dp))
-            Column {
-                Text(text = title, style = MaterialTheme.typography.bodyLarge.copy(color = ErumiPrimaryText))
-                subtitle?.let {
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(text = it, style = MaterialTheme.typography.bodySmall.copy(color = ErumiSecondaryText))
-                }
-            }
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = ErumiPrimary,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                color = ErumiPrimaryText
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = ErumiMuted
+            )
         }
         Switch(
             checked = checked,
@@ -419,9 +816,60 @@ fun SettingsSwitchItem(
             colors = SwitchDefaults.colors(
                 checkedThumbColor = ErumiBackground,
                 checkedTrackColor = ErumiPrimary,
-                uncheckedThumbColor = ErumiSecondaryText,
-                uncheckedTrackColor = ErumiBorder
+                uncheckedThumbColor = ErumiMuted,
+                uncheckedTrackColor = ErumiElevatedSurface
             )
         )
     }
+}
+
+@Composable
+private fun <T> OptionPickerDialog(
+    title: String,
+    options: List<Pair<T, String>>,
+    selectedValue: T,
+    onSelect: (T) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = ErumiElevatedSurface,
+        titleContentColor = ErumiPrimaryText,
+        textContentColor = ErumiPrimaryText,
+        title = { Text(title, style = MaterialTheme.typography.titleMedium) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                options.forEach { (value, label) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelect(value) }
+                            .padding(vertical = 6.dp, horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = value == selectedValue,
+                            onClick = { onSelect(value) },
+                            colors = RadioButtonDefaults.colors(
+                                selectedColor = ErumiPrimary,
+                                unselectedColor = ErumiMuted
+                            )
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = ErumiPrimaryText
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel", color = ErumiSecondaryText)
+            }
+        }
+    )
 }

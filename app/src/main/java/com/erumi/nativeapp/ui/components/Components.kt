@@ -107,6 +107,7 @@ fun HeroCarousel(
     spotlightAnime: List<Anime>,
     onAnimeClick: (Anime) -> Unit,
     modifier: Modifier = Modifier,
+    edgeToEdge: Boolean = false,
     onWatchClick: ((Anime) -> Unit)? = null,
     onDetailsClick: ((Anime) -> Unit)? = null
 ) {
@@ -120,15 +121,18 @@ fun HeroCarousel(
     )
     val coroutineScope = rememberCoroutineScope()
 
-    // Resolve images for spotlight anime
+    // Resolve images for spotlight anime within LaunchedEffect scope (auto-cancelled on leave)
     val resolvedImages = remember { mutableStateMapOf<String, String?>() }
     val loadingStates = remember { mutableStateMapOf<String, Boolean>() }
     LaunchedEffect(spotlightAnime) {
         spotlightAnime.forEach { anime ->
-            loadingStates[anime.id] = true
-            coroutineScope.launch {
+            val hasInitial = !anime.banner.isNullOrBlank() || !anime.poster.isNullOrBlank()
+            loadingStates[anime.id] = !hasInitial
+            launch {
                 val resolved = imageResolver.resolveBannerUrl(anime) ?: imageResolver.resolvePosterUrl(anime)
-                resolvedImages[anime.id] = resolved
+                if (!resolved.isNullOrBlank()) {
+                    resolvedImages[anime.id] = resolved
+                }
                 loadingStates[anime.id] = false
             }
         }
@@ -157,13 +161,17 @@ fun HeroCarousel(
         }
     }
 
+    val shape = if (edgeToEdge) RoundedCornerShape(0.dp) else RoundedCornerShape(18.dp)
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .height(280.dp)
-            .clip(RoundedCornerShape(16.dp))
+            .height(if (edgeToEdge) 396.dp else 330.dp)
+            .clip(shape)
             .background(BgCard)
-            .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+            .then(
+                if (edgeToEdge) Modifier
+                else Modifier.border(0.5.dp, ErumiHairline, shape)
+            )
     ) {
         HorizontalPager(
             state = pagerState,
@@ -209,30 +217,30 @@ fun HeroCarousel(
                     )
                 }
 
-                // Top subtle gradient for depth
+                // Top subtle gradient for floating status bar & action buttons
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(60.dp)
+                        .height(if (edgeToEdge) 110.dp else 60.dp)
                         .background(
                             Brush.verticalGradient(
                                 colors = listOf(
-                                    ErumiBackground.copy(alpha = 0.5f),
+                                    ErumiBackground.copy(alpha = if (edgeToEdge) 0.72f else 0.5f),
                                     Color.Transparent
                                 )
                             )
                         )
                 )
 
-                // Bottom rich gradient overlay
+                // Bottom rich gradient dissolve into canvas
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
                                 0f to Color.Transparent,
-                                0.35f to ErumiBackground.copy(alpha = 0.5f),
-                                0.8f to ErumiBackground.copy(alpha = 0.95f),
+                                0.38f to ErumiBackground.copy(alpha = 0.42f),
+                                0.78f to ErumiBackground.copy(alpha = 0.92f),
                                 1f to ErumiBackground
                             )
                         )

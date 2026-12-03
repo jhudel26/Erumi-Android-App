@@ -120,30 +120,37 @@ class MangaDexSource(
 
             val description = extractLocalizedText(attrs.getAsJsonObject("description"))
             val coverFileName = relationships?.firstOrNull {
-                it.asJsonObject.get("type")?.asString == "cover_art"
-            }?.asJsonObject?.getAsJsonObject("attributes")?.get("fileName")?.asString
+                it.isJsonObject && it.asJsonObject.get("type")?.takeIf { t -> !t.isJsonNull }?.asString == "cover_art"
+            }?.asJsonObject?.get("attributes")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("fileName")?.takeIf { !it.isJsonNull }?.asString
 
             val coverUrl = if (!coverFileName.isNullOrBlank()) {
                 "$COVERS_BASE/$mangaId/$coverFileName.512.jpg"
             } else null
 
             val author = relationships?.firstOrNull {
-                it.asJsonObject.get("type")?.asString == "author"
-            }?.asJsonObject?.getAsJsonObject("attributes")?.get("name")?.asString
+                it.isJsonObject && it.asJsonObject.get("type")?.takeIf { t -> !t.isJsonNull }?.asString == "author"
+            }?.asJsonObject?.get("attributes")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("name")?.takeIf { !it.isJsonNull }?.asString
 
             val artist = relationships?.firstOrNull {
-                it.asJsonObject.get("type")?.asString == "artist"
-            }?.asJsonObject?.getAsJsonObject("attributes")?.get("name")?.asString ?: author
+                it.isJsonObject && it.asJsonObject.get("type")?.takeIf { t -> !t.isJsonNull }?.asString == "artist"
+            }?.asJsonObject?.get("attributes")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("name")?.takeIf { !it.isJsonNull }?.asString ?: author
 
-            val status = parseStatus(attrs.get("status")?.asString)
-            val origLang = attrs.get("originalLanguage")?.asString.orEmpty()
+            val status = parseStatus(attrs.get("status")?.takeIf { !it.isJsonNull }?.asString)
+            val origLang = attrs.get("originalLanguage")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
             val contentType = inferContentType(origLang)
 
-            val tags = attrs.getAsJsonArray("tags")?.mapNotNull {
-                it.asJsonObject.getAsJsonObject("attributes")
-                    ?.getAsJsonObject("name")
-                    ?.get("en")?.asString
+            val tags = attrs.get("tags")?.takeIf { it.isJsonArray }?.asJsonArray?.mapNotNull {
+                it.takeIf { el -> el.isJsonObject }?.asJsonObject
+                    ?.get("attributes")?.takeIf { a -> a.isJsonObject }?.asJsonObject
+                    ?.get("name")?.takeIf { n -> n.isJsonObject }?.asJsonObject
+                    ?.get("en")?.takeIf { en -> !en.isJsonNull }?.asString
             }.orEmpty()
+
+            val lastCh = attrs.get("lastChapter")?.takeIf { !it.isJsonNull }?.asString
+            val estCount = lastCh?.toFloatOrNull()?.toInt() ?: 0
 
             val manga = Manga(
                 id = "$ID:$mangaId",
@@ -151,6 +158,7 @@ class MangaDexSource(
                 url = "$BASE_URL/title/$mangaId",
                 title = title,
                 coverUrl = coverUrl,
+                latestChapter = lastCh?.let { "Chapter $it" },
                 status = status,
                 contentType = contentType,
                 genres = tags
@@ -162,7 +170,7 @@ class MangaDexSource(
                 description = description,
                 author = author,
                 artist = artist,
-                chapterCount = 0
+                chapterCount = estCount
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
@@ -177,7 +185,8 @@ class MangaDexSource(
             var offset = 0
             val limit = 100
 
-            while (true) {
+            while (offset < 2000) {
+                kotlinx.coroutines.yield()
                 val url = API_BASE.toHttpUrl().newBuilder()
                     .addPathSegment("manga")
                     .addPathSegment(mangaId)

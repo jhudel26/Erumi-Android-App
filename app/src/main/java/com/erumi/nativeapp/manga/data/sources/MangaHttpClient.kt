@@ -23,8 +23,10 @@ object MangaHttpClient {
             "2xstorage" in lower || "manganato" in lower || "manganelo" in lower ||
                 "readmanganato" in lower || "natomanga" in lower || "nelomanga" in lower -> "https://www.manganato.gg/"
             "manhuaplus" in lower -> "https://manhuaplus.org/"
+            "asurascans" in lower -> "https://asurascans.com/"
             "asura" in lower || "asuracomic" in lower -> "https://asuracomic.net/"
             "flamecomics" in lower || "flamescans" in lower -> "https://flamecomics.xyz/"
+            "manhuascan.us" in lower -> "https://manhuascan.us/"
             "manhuascan" in lower || "manhuaus" in lower -> "https://manhuascan.io/"
             "elftoon" in lower -> "https://elftoon.net/"
             else -> null

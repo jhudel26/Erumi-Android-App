@@ -25,15 +25,46 @@ class EpisodeResolver(
         val TITLE_ANILIST_OVERRIDES = mapOf(
             "magic repo man" to 202250
         )
+        private const val EPISODES_TTL_MS = 30 * 60 * 1000L
+        private const val STREAM_TTL_MS = 15 * 60 * 1000L
+        private const val MAX_CACHE_ENTRIES = 100
     }
 
-    private val episodesMemoryCache = ConcurrentHashMap<String, List<Episode>>()
-    private val streamMemoryCache = ConcurrentHashMap<String, StreamSource>()
+    private data class TimedEntry<T>(val value: T, val createdAt: Long)
+
+    private val episodesMemoryCache: MutableMap<String, TimedEntry<List<Episode>>> =
+        java.util.Collections.synchronizedMap(
+            object : java.util.LinkedHashMap<String, TimedEntry<List<Episode>>>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedEntry<List<Episode>>>) =
+                    size > MAX_CACHE_ENTRIES
+            }
+        )
+    private val streamMemoryCache: MutableMap<String, TimedEntry<StreamSource>> =
+        java.util.Collections.synchronizedMap(
+            object : java.util.LinkedHashMap<String, TimedEntry<StreamSource>>(32, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, TimedEntry<StreamSource>>) =
+                    size > MAX_CACHE_ENTRIES
+            }
+        )
+
+    fun invalidateStream(animeTitle: String, episodeNumber: Int, audio: String) {
+        val key = "${animeTitle.trim()}-$episodeNumber-$audio".lowercase()
+        streamMemoryCache.remove(key)
+    }
+
+    private fun <T> getValidCached(cache: MutableMap<String, TimedEntry<T>>, key: String, ttlMs: Long): T? {
+        val entry = cache[key] ?: return null
+        if (System.currentTimeMillis() - entry.createdAt > ttlMs) {
+            cache.remove(key)
+            return null
+        }
+        return entry.value
+    }
 
     suspend fun getEpisodes(animeTitle: String, totalCatalogEpisodes: Int? = null): List<Episode> = withContext(Dispatchers.IO) {
         val cleanTitle = animeTitle.trim()
         val cacheKey = cleanTitle.lowercase()
-        episodesMemoryCache[cacheKey]?.let { return@withContext it }
+        getValidCached(episodesMemoryCache, cacheKey, EPISODES_TTL_MS)?.let { return@withContext it }
 
         android.util.Log.d("ErumiResolver", "getEpisodes for: $cleanTitle")
 
@@ -48,7 +79,7 @@ class EpisodeResolver(
             val eps = hiAnimeSource.getEpisodes(cand)
             android.util.Log.d("ErumiResolver", "    -> ${eps.size} episodes found")
             if (eps.isNotEmpty()) {
-                episodesMemoryCache[cacheKey] = eps
+                episodesMemoryCache[cacheKey] = TimedEntry(eps, System.currentTimeMillis())
                 return@withContext eps
             }
         }
@@ -71,7 +102,7 @@ class EpisodeResolver(
                 val eps = hiAnimeSource.getEpisodes(alt)
                 android.util.Log.d("ErumiResolver", "    -> ${eps.size} episodes found")
                 if (eps.isNotEmpty()) {
-                    episodesMemoryCache[cacheKey] = eps
+                    episodesMemoryCache[cacheKey] = TimedEntry(eps, System.currentTimeMillis())
                     return@withContext eps
                 }
             }
@@ -94,7 +125,7 @@ class EpisodeResolver(
                     val romajiEps = hiAnimeSource.getEpisodes(cand)
                     if (romajiEps.isNotEmpty()) {
                         android.util.Log.d("ErumiResolver", "\u2713 Magic Repo Man ID-based fallback worked: ${romajiEps.size} episodes with title: $cand")
-                        episodesMemoryCache[cacheKey] = romajiEps
+                        episodesMemoryCache[cacheKey] = TimedEntry(romajiEps, System.currentTimeMillis())
                         return@withContext romajiEps
                     }
                 }
@@ -115,7 +146,7 @@ class EpisodeResolver(
             val generated = (1..count).map { epNum ->
                 Episode(episodeNumber = epNum, title = "Episode $epNum")
             }
-            episodesMemoryCache[cacheKey] = generated
+            episodesMemoryCache[cacheKey] = TimedEntry(generated, System.currentTimeMillis())
             return@withContext generated
         }
 
@@ -129,7 +160,7 @@ class EpisodeResolver(
     ): StreamSource? = withContext(Dispatchers.IO) {
         val cleanTitle = animeTitle.trim()
         val cacheKey = "$cleanTitle-$episodeNumber-$audio".lowercase()
-        streamMemoryCache[cacheKey]?.let { return@withContext it }
+        getValidCached(streamMemoryCache, cacheKey, STREAM_TTL_MS)?.let { return@withContext it }
 
         android.util.Log.d("ErumiResolver", "Resolving stream for: $cleanTitle (ep $episodeNumber)")
 
@@ -137,7 +168,7 @@ class EpisodeResolver(
         val hiStream = hiAnimeSource.resolveStream(cleanTitle, episodeNumber, audio)
         if (hiStream != null) {
             android.util.Log.d("ErumiResolver", "\u2713 Primary HiAnime match found for: $cleanTitle")
-            streamMemoryCache[cacheKey] = hiStream
+            streamMemoryCache[cacheKey] = TimedEntry(hiStream, System.currentTimeMillis())
             return@withContext hiStream
         }
         android.util.Log.d("ErumiResolver", "✗ Primary HiAnime failed for: $cleanTitle")
@@ -148,12 +179,12 @@ class EpisodeResolver(
             val pStream = hiAnimeSource.resolveStream(prefix, episodeNumber, audio)
             if (pStream != null) {
                 android.util.Log.d("ErumiResolver", "\u2713 Prefix match found: $prefix")
-                streamMemoryCache[cacheKey] = pStream
+                streamMemoryCache[cacheKey] = TimedEntry(pStream, System.currentTimeMillis())
                 return@withContext pStream
             }
         }
 
-        // 1c. Trusted AniList alts (romaji / synonyms) - same as web_server get_stream 1c
+        // 1c. Trusted AniList alts (romaji / synonyms)
         val searchItems = aniListSource.search(cleanTitle)
         android.util.Log.d("ErumiResolver", "AniList search returned ${searchItems.size} results for: $cleanTitle")
         val match = pickValidAniListMatch(cleanTitle, searchItems)
@@ -168,7 +199,7 @@ class EpisodeResolver(
                 val altStream = hiAnimeSource.resolveStream(cand, episodeNumber, audio)
                 if (altStream != null) {
                     android.util.Log.d("ErumiResolver", "\u2713 Alt key success: $cand")
-                    streamMemoryCache[cacheKey] = altStream
+                    streamMemoryCache[cacheKey] = TimedEntry(altStream, System.currentTimeMillis())
                     return@withContext altStream
                 }
             }
@@ -177,58 +208,53 @@ class EpisodeResolver(
         }
 
         // SAFETY FALLBACK: Magic Repo Man romaji title via AniList ID
-        // AniList search returns 0 results for this anime, so we fetch by known ID
         val overrideId = TITLE_ANILIST_OVERRIDES.entries.firstOrNull { cleanTitle.contains(it.key, ignoreCase = true) }?.value
         if (overrideId != null) {
             android.util.Log.d("ErumiResolver", "Trying title override fallback via AniList ID $overrideId")
             val anilistMetadata = aniListSource.fetchById(overrideId)
             if (anilistMetadata != null) {
-                android.util.Log.d("ErumiResolver", "  Fetched metadata from AniList: ${anilistMetadata.title} (romaji: ${anilistMetadata.romajiName})")
                 val candidates = buildCandidateTitlesFromMetadata(anilistMetadata, cleanTitle)
-                android.util.Log.d("ErumiResolver", "  Trying ${candidates.size} title candidates from metadata")
                 for (cand in candidates) {
-                    android.util.Log.d("ErumiResolver", "    - Trying: $cand")
                     val romajiStream = hiAnimeSource.resolveStream(cand, episodeNumber, audio)
                     if (romajiStream != null) {
-                        android.util.Log.d("ErumiResolver", "\u2713 Magic Repo Man ID-based fallback stream worked with title: $cand")
-                        streamMemoryCache[cacheKey] = romajiStream
+                        streamMemoryCache[cacheKey] = TimedEntry(romajiStream, System.currentTimeMillis())
                         return@withContext romajiStream
                     }
                 }
-            } else {
-                android.util.Log.d("ErumiResolver", "✗ Failed to fetch Magic Repo Man from AniList by ID")
             }
         }
 
-        // 2. AniDB Fallback (also try trusted alts)
+        // 2. AniDB Fallback (also try season-compatible trusted alts)
         val anidbStream = aniDBSource.resolveStream(cleanTitle, episodeNumber, audio)
         if (anidbStream != null) {
-            streamMemoryCache[cacheKey] = anidbStream
+            streamMemoryCache[cacheKey] = TimedEntry(anidbStream, System.currentTimeMillis())
             return@withContext anidbStream
         }
         if (match != null) {
             for (cand in trustedHiAnimeKeys(match)) {
                 if (cand.equals(cleanTitle, ignoreCase = true)) continue
+                if (!seasonPartCompatible(cleanTitle, cand)) continue
                 val alt = aniDBSource.resolveStream(cand, episodeNumber, audio)
                 if (alt != null) {
-                    streamMemoryCache[cacheKey] = alt
+                    streamMemoryCache[cacheKey] = TimedEntry(alt, System.currentTimeMillis())
                     return@withContext alt
                 }
             }
         }
 
-        // 3. AniNeko Fallback
+        // 3. AniNeko Fallback (also try season-compatible trusted alts)
         val aninekoStream = aniNekoSource.resolveStream(cleanTitle, episodeNumber, audio)
         if (aninekoStream != null) {
-            streamMemoryCache[cacheKey] = aninekoStream
+            streamMemoryCache[cacheKey] = TimedEntry(aninekoStream, System.currentTimeMillis())
             return@withContext aninekoStream
         }
         if (match != null) {
             for (cand in trustedHiAnimeKeys(match)) {
                 if (cand.equals(cleanTitle, ignoreCase = true)) continue
+                if (!seasonPartCompatible(cleanTitle, cand)) continue
                 val alt = aniNekoSource.resolveStream(cand, episodeNumber, audio)
                 if (alt != null) {
-                    streamMemoryCache[cacheKey] = alt
+                    streamMemoryCache[cacheKey] = TimedEntry(alt, System.currentTimeMillis())
                     return@withContext alt
                 }
             }
@@ -372,11 +398,14 @@ class EpisodeResolver(
             }
         }
 
-        // Fallback: trust AniList's search ordering (SEARCH_MATCH sort)
-        // This handles English ↔ Romaji cases with no word overlap
-        if (items.isNotEmpty()) {
-            android.util.Log.d("ErumiResolver", "Using AniList SEARCH_MATCH fallback for: $query -> ${items.first().title}")
-            return items.first()
+        // Fallback: trust AniList's search ordering (SEARCH_MATCH sort) only if season/part compatible
+        val compatibleFirst = items.firstOrNull { item ->
+            val names = listOfNotNull(item.englishName, item.romajiName, item.title)
+            names.any { seasonPartCompatible(query, it) }
+        }
+        if (compatibleFirst != null) {
+            android.util.Log.d("ErumiResolver", "Using AniList SEARCH_MATCH fallback for: $query -> ${compatibleFirst.title}")
+            return compatibleFirst
         }
 
         android.util.Log.d("ErumiResolver", "✗ No AniList match found")

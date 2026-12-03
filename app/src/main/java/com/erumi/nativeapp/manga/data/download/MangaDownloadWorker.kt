@@ -4,20 +4,22 @@ import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.manga.data.local.MangaDatabase
 import com.erumi.nativeapp.manga.data.sources.MangaHttpClient
-import com.erumi.nativeapp.manga.data.sources.MangaSourceManager
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadStatus
 import com.erumi.nativeapp.manga.domain.models.MangaResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import okhttp3.Request
 import java.io.File
-import java.net.URLDecoder
+import java.security.MessageDigest
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -27,78 +29,52 @@ class MangaDownloadWorker(
 ) : CoroutineWorker(appContext, params) {
 
     private val db = MangaDatabase.getInstance(appContext)
-    private val sources = MangaSourceManager()
+    private val sources = ErumiApplication.container(appContext).mangaSourceManager
+    private val progressMutex = Mutex()
+    private var maxWrittenProgress = 0
 
     override suspend fun doWork(): Result {
         val downloadId = inputData.getString(KEY_DOWNLOAD_ID) ?: return Result.failure()
         val entity = db.downloadDao().get(downloadId) ?: return Result.failure()
+
+        val safeMangaDir = safeSegment(entity.mangaId)
+        val safeChapterDir = sha256Prefix(entity.chapterId)
+        val dir = File(
+            applicationContext.filesDir,
+            "manga_downloads/$safeMangaDir/$safeChapterDir"
+        )
+        if (!dir.exists() && !dir.mkdirs()) {
+            return fail(downloadId, "Unable to create download directory", null)
+        }
 
         db.downloadDao().updateStatus(
             id = downloadId,
             status = MangaDownloadStatus.DOWNLOADING.name,
             progress = 0,
             error = null,
-            localDir = entity.localDir
+            localDir = dir.absolutePath
         )
 
         val source = sources.get(entity.sourceId)
-            ?: return fail(downloadId, "Source unavailable: ${entity.sourceId}")
+            ?: return fail(downloadId, "Source unavailable: ${entity.sourceId}", dir.absolutePath)
 
-        // URL-decode the chapterUrl to handle any encoding issues
-        val decodedChapterUrl = try {
-            URLDecoder.decode(entity.chapterUrl, "UTF-8")
-        } catch (e: Exception) {
-            entity.chapterUrl
-        }
-
-        android.util.Log.d("MangaDownload", "Fetching pages from: $decodedChapterUrl")
-
-        // Try the URL as-is first
-        val pages = when (val result = source.getChapterPages(decodedChapterUrl)) {
-            is MangaResult.Success -> {
-                android.util.Log.d("MangaDownload", "Successfully fetched ${result.data.size} pages")
-                result.data
-            }
+        val pages = when (val result = source.getChapterPages(entity.chapterUrl)) {
+            is MangaResult.Success -> result.data
             is MangaResult.Error -> {
-                android.util.Log.e("MangaDownload", "Failed to fetch pages with original URL: ${result.message}")
-                // Try with trailing slash
-                val withSlash = if (!decodedChapterUrl.endsWith("/")) "$decodedChapterUrl/" else decodedChapterUrl
-                android.util.Log.d("MangaDownload", "Retrying with trailing slash: $withSlash")
-                when (val retryResult = source.getChapterPages(withSlash)) {
-                    is MangaResult.Success -> {
-                        android.util.Log.d("MangaDownload", "Successfully fetched ${retryResult.data.size} pages with trailing slash")
-                        retryResult.data
-                    }
-                    is MangaResult.Error -> {
-                        android.util.Log.e("MangaDownload", "Failed to fetch pages with trailing slash: ${retryResult.message}")
-                        // Try with .html extension
-                        val withHtml = if (decodedChapterUrl.endsWith("/")) decodedChapterUrl.dropLast(1) + ".html" else decodedChapterUrl + ".html"
-                        android.util.Log.d("MangaDownload", "Retrying with .html: $withHtml")
-                        when (val htmlResult = source.getChapterPages(withHtml)) {
-                            is MangaResult.Success -> {
-                                android.util.Log.d("MangaDownload", "Successfully fetched ${htmlResult.data.size} pages with .html")
-                                htmlResult.data
-                            }
-                            is MangaResult.Error -> {
-                                android.util.Log.e("MangaDownload", "Failed to fetch pages with .html: ${htmlResult.message}")
-                                return fail(downloadId, "Chapter not found (tried: original, /, .html)")
-                            }
-                        }
-                    }
+                val altUrl = if (entity.chapterUrl.endsWith("/")) {
+                    entity.chapterUrl.dropLast(1)
+                } else {
+                    "${entity.chapterUrl}/"
+                }
+                when (val retryResult = source.getChapterPages(altUrl)) {
+                    is MangaResult.Success -> retryResult.data
+                    is MangaResult.Error -> return fail(downloadId, retryResult.message, dir.absolutePath)
                 }
             }
         }
 
         if (pages.isEmpty()) {
-            return fail(downloadId, "No pages available to download")
-        }
-
-        val dir = File(
-            applicationContext.filesDir,
-            "manga_downloads/${entity.mangaId}/${entity.chapterId.hashCode()}"
-        )
-        if (!dir.exists() && !dir.mkdirs()) {
-            return fail(downloadId, "Unable to create download directory")
+            return fail(downloadId, "No pages available to download", dir.absolutePath)
         }
 
         val semaphore = Semaphore(4)
@@ -110,23 +86,28 @@ class MangaDownloadWorker(
                 async(Dispatchers.IO) {
                     semaphore.withPermit {
                         if (isStopped || anyFailed.get()) return@withPermit
-                        val outFile = File(dir, "%03d.jpg".format(index))
-                        if (!outFile.exists() || outFile.length() == 0L) {
-                            val ok = downloadImage(page.imageUrl, outFile, entity.chapterUrl)
+                        val existing = findDownloadedPage(dir, index)
+                        if (existing == null || existing.length() == 0L) {
+                            val ok = downloadImage(page.imageUrl, dir, index, entity.chapterUrl)
                             if (!ok) {
                                 anyFailed.set(true)
                                 return@withPermit
                             }
                         }
                         val done = completedCount.incrementAndGet()
-                        val progress = (done * 100) / pages.size
-                        db.downloadDao().updateStatus(
-                            downloadId,
-                            MangaDownloadStatus.DOWNLOADING.name,
-                            progress,
-                            null,
-                            dir.absolutePath
-                        )
+                        val progress = ((done * 100) / pages.size).coerceIn(0, 100)
+                        progressMutex.withLock {
+                            if (progress > maxWrittenProgress) {
+                                maxWrittenProgress = progress
+                                db.downloadDao().updateStatus(
+                                    downloadId,
+                                    MangaDownloadStatus.DOWNLOADING.name,
+                                    progress,
+                                    null,
+                                    dir.absolutePath
+                                )
+                            }
+                        }
                         setProgress(workDataOf("progress" to progress))
                     }
                 }
@@ -134,10 +115,11 @@ class MangaDownloadWorker(
         }
 
         if (isStopped) {
+            val pct = ((completedCount.get() * 100) / pages.size).coerceIn(0, 100)
             db.downloadDao().updateStatus(
                 downloadId,
                 MangaDownloadStatus.CANCELLED.name,
-                completedCount.get(),
+                pct,
                 "Cancelled",
                 dir.absolutePath
             )
@@ -145,16 +127,15 @@ class MangaDownloadWorker(
         }
 
         if (anyFailed.get()) {
-            return fail(downloadId, "Failed downloading chapter pages")
+            return fail(downloadId, "Failed downloading chapter pages", dir.absolutePath)
         }
 
-        // Validate: all expected files present and non-empty
         val missing = pages.indices.any { index ->
-            val f = File(dir, "%03d.jpg".format(index))
-            !f.exists() || f.length() == 0L
+            val f = findDownloadedPage(dir, index)
+            f == null || f.length() == 0L
         }
         if (missing) {
-            return fail(downloadId, "Downloaded chapter failed validation")
+            return fail(downloadId, "Downloaded chapter failed validation", dir.absolutePath)
         }
 
         db.downloadDao().updateStatus(
@@ -167,7 +148,13 @@ class MangaDownloadWorker(
         return Result.success()
     }
 
-    private fun downloadImage(url: String, outFile: File, referer: String): Boolean {
+    private fun findDownloadedPage(dir: File, index: Int): File? {
+        val prefix = "%03d.".format(index)
+        return dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith(prefix) && !it.name.endsWith(".tmp") }
+    }
+
+    private fun downloadImage(url: String, dir: File, index: Int, referer: String): Boolean {
+        val tmpFile = File(dir, "%03d.tmp".format(index))
         return runCatching {
             val resolvedReferer = MangaHttpClient.refererForImageUrl(url) ?: referer
             val request = Request.Builder()
@@ -178,23 +165,66 @@ class MangaDownloadWorker(
                 .build()
             MangaHttpClient.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return false
-                val bytes = response.body?.bytes() ?: return false
-                if (bytes.isEmpty()) return false
-                outFile.outputStream().use { it.write(bytes) }
+                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                if (contentType.isNotBlank() && !contentType.startsWith("image/") && !contentType.contains("octet-stream")) {
+                    return false
+                }
+                val body = response.body ?: return false
+                val ext = when {
+                    contentType.contains("webp") || url.contains(".webp", true) -> "webp"
+                    contentType.contains("png") || url.contains(".png", true) -> "png"
+                    contentType.contains("gif") || url.contains(".gif", true) -> "gif"
+                    contentType.contains("avif") || url.contains(".avif", true) -> "avif"
+                    else -> "jpg"
+                }
+                val outFile = File(dir, "%03d.$ext".format(index))
+                var totalBytes = 0L
+                body.byteStream().use { input ->
+                    tmpFile.outputStream().use { output ->
+                        val buf = ByteArray(16 * 1024)
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read == -1) break
+                            output.write(buf, 0, read)
+                            totalBytes += read
+                        }
+                        output.flush()
+                    }
+                }
+                if (totalBytes <= 0L) {
+                    tmpFile.delete()
+                    return false
+                }
+                if (outFile.exists()) outFile.delete()
+                if (!tmpFile.renameTo(outFile)) {
+                    tmpFile.delete()
+                    return false
+                }
                 true
             }
-        }.getOrDefault(false)
+        }.getOrElse {
+            runCatching { tmpFile.delete() }
+            false
+        }
     }
 
-    private suspend fun fail(downloadId: String, message: String): Result {
+    private suspend fun fail(downloadId: String, message: String, localDir: String?): Result {
         db.downloadDao().updateStatus(
             downloadId,
             MangaDownloadStatus.FAILED.name,
             0,
             message,
-            null
+            localDir
         )
         return Result.failure()
+    }
+
+    private fun safeSegment(raw: String): String =
+        raw.replace(Regex("[^a-zA-Z0-9._-]"), "_").take(80).ifBlank { "manga" }
+
+    private fun sha256Prefix(raw: String): String {
+        val bytes = MessageDigest.getInstance("SHA-256").digest(raw.toByteArray(Charsets.UTF_8))
+        return bytes.joinToString("") { "%02x".format(it) }.take(24)
     }
 
     companion object {

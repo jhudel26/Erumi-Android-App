@@ -10,7 +10,7 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.erumi.nativeapp.shared.navigation.BaseScreen
-import java.net.URLEncoder
+import com.erumi.nativeapp.shared.navigation.NavArgCodec
 
 sealed class MangaScreen(
     override val route: String,
@@ -27,8 +27,7 @@ sealed class MangaScreen(
 
     data object Details : MangaScreen("manga_details/{mangaUrl}", "Details") {
         fun createRoute(mangaUrl: String): String {
-            val encoded = URLEncoder.encode(mangaUrl, "UTF-8")
-            return "manga_details/$encoded"
+            return "manga_details/${NavArgCodec.encode(mangaUrl)}"
         }
     }
 
@@ -46,18 +45,12 @@ sealed class MangaScreen(
             chapterName: String,
             chapterNumber: Float?
         ): String {
-            fun enc(value: String) = URLEncoder.encode(value, "UTF-8")
-            return "manga_reader/${enc(mangaUrl)}/${enc(chapterUrl)}/${enc(mangaId)}/${enc(title)}/" +
-                "${enc(cover.orEmpty())}/${enc(chapterId)}/${enc(chapterName)}/${chapterNumber ?: -1f}"
+            return "manga_reader/${NavArgCodec.encode(mangaUrl)}/${NavArgCodec.encode(chapterUrl)}/${NavArgCodec.encode(mangaId)}/${NavArgCodec.encode(title)}/" +
+                "${NavArgCodec.encode(cover)}/${NavArgCodec.encode(chapterId)}/${NavArgCodec.encode(chapterName)}/${chapterNumber ?: -1f}"
         }
     }
 
     companion object {
         val bottomNavItems = listOf(Home, Discover, Library, Downloads, Settings)
     }
-}
-
-fun mangaUrlFromId(mangaId: String): String {
-    val slug = mangaId.substringAfter(':', mangaId)
-    return "https://manhuaplus.org/manga/$slug"
 }

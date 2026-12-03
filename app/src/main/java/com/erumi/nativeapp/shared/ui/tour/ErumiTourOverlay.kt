@@ -1,5 +1,6 @@
 package com.erumi.nativeapp.shared.ui.tour
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -73,6 +74,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.navigation.NavController
 import com.erumi.nativeapp.R
+import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiMuted
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
@@ -96,6 +98,14 @@ fun ErumiTourOverlay(
     }
 
     var overlayWindowOffset by remember { mutableStateOf(Offset.Zero) }
+
+    BackHandler(enabled = true) {
+        if (step.stepIndex > 1) {
+            tourState.previous(navController)
+        } else {
+            tourState.skip(navController)
+        }
+    }
 
     BoxWithConstraints(
         modifier = Modifier
@@ -175,6 +185,7 @@ fun ErumiTourOverlay(
 
         // Determine if target is in the upper half or lower half (both in pixels)
         val isTargetInLowerHalf = localRect != null && localRect.top > (constraints.maxHeight * 0.45f)
+        val clampedMascotHeight = (maxHeight * 0.22f).coerceIn(110.dp, 180.dp)
 
         Box(
             modifier = Modifier
@@ -199,6 +210,7 @@ fun ErumiTourOverlay(
             ) { activeStep ->
                 TourGuideBubble(
                     step = activeStep,
+                    maxMascotHeight = clampedMascotHeight,
                     onNext = { tourState.next(navController) },
                     onPrev = { tourState.previous(navController) },
                     onSkip = { tourState.skip(navController) }
@@ -244,7 +256,7 @@ private fun ErumiTourWelcomeDialog(
                             .size(76.dp)
                             .background(
                                 Brush.radialGradient(
-                                    listOf(Color(0x6600DC82), Color.Transparent)
+                                    listOf(ErumiPrimary.copy(alpha = 0.4f), Color.Transparent)
                                 ),
                                 CircleShape
                             ),
@@ -274,7 +286,7 @@ private fun ErumiTourWelcomeDialog(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     val subtitle = if (step == ErumiTourStep.ANIME_WELCOME) {
-                        "Cinema Anime Streaming"
+                        "Anime & Manhua All-in-One"
                     } else {
                         "Manhua · Manhwa · Manga Reader"
                     }
@@ -312,7 +324,7 @@ private fun ErumiTourWelcomeDialog(
                     ) {
                         Text(
                             text = "Start Tour",
-                            color = Color.Black,
+                            color = ErumiBackground,
                             fontWeight = FontWeight.Bold,
                             fontSize = 15.sp
                         )
@@ -320,7 +332,7 @@ private fun ErumiTourWelcomeDialog(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowForward,
                             contentDescription = null,
-                            tint = Color.Black,
+                            tint = ErumiBackground,
                             modifier = Modifier.size(18.dp)
                         )
                     }
@@ -343,6 +355,7 @@ private fun ErumiTourWelcomeDialog(
 @Composable
 private fun TourGuideBubble(
     step: ErumiTourStep,
+    maxMascotHeight: androidx.compose.ui.unit.Dp,
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onSkip: () -> Unit
@@ -365,8 +378,8 @@ private fun TourGuideBubble(
                 contentDescription = "Erumi Mascot Guide",
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
-                    .width(110.dp)
-                    .height(210.dp)
+                    .width(96.dp)
+                    .height(maxMascotHeight)
             )
 
             // Dialogue Card
@@ -451,7 +464,7 @@ private fun TourGuideBubble(
                         ) {
                             Text(
                                 text = if (isLast) "Finish" else "Next",
-                                color = Color.Black,
+                                color = ErumiBackground,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
                             )

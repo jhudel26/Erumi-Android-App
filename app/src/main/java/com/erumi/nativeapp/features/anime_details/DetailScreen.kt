@@ -1,9 +1,17 @@
 package com.erumi.nativeapp.features.anime_details
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,13 +23,14 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,12 +39,17 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ViewList
 import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -48,11 +62,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.core.text.HtmlCompat
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -74,6 +91,7 @@ import coil.request.ImageRequest
 import com.erumi.nativeapp.core.image.ImageResolver
 import com.erumi.nativeapp.domain.model.DownloadStatus
 import com.erumi.nativeapp.shared.ui.components.DownloadStatusBadge
+import com.erumi.nativeapp.shared.ui.components.ErumiPullToRefreshBox
 import com.erumi.nativeapp.shared.ui.components.ShimmerLoader
 import com.erumi.nativeapp.shared.ui.components.ShimmerType
 import com.erumi.nativeapp.ui.components.ErrorView
@@ -83,6 +101,8 @@ import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiError
 import com.erumi.nativeapp.ui.theme.ErumiGold
+import com.erumi.nativeapp.ui.theme.ErumiHairline
+import com.erumi.nativeapp.ui.theme.ErumiMuted
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondary
@@ -106,6 +126,25 @@ fun DetailScreen(
     val state by viewModel.uiState.collectAsState()
     var isExpandedSynopsis by remember { mutableStateOf(false) }
     var isGridMode by remember { mutableStateOf(false) }
+    var pendingDeleteEpisode by remember { mutableStateOf<Int?>(null) }
+    var isSelectionMode by remember { mutableStateOf(false) }
+    var selectedEpisodes by remember { mutableStateOf<Set<Int>>(emptySet()) }
+
+    val listState = rememberLazyListState()
+    val showStickyTopBar by remember {
+        derivedStateOf {
+            listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 280
+        }
+    }
+    val topBarContainerColor by animateColorAsState(
+        targetValue = if (showStickyTopBar) ErumiBackground.copy(alpha = 0.95f) else Color.Transparent,
+        label = "detailTopBarBg"
+    )
+
+    BackHandler(enabled = isSelectionMode) {
+        isSelectionMode = false
+        selectedEpisodes = emptySet()
+    }
 
     // Chunk episodes for sticky headers
     val episodeChunks = remember(state.episodes) {
@@ -114,17 +153,22 @@ fun DetailScreen(
     }
     val visibleEpisodes = episodeChunks.getOrNull(state.selectedChunk).orEmpty()
 
-    // Resolve images for the anime
+    // Resolve images for the anime without flashing placeholders if poster/banner already exist
     var resolvedBanner by remember { mutableStateOf<String?>(null) }
     var resolvedPoster by remember { mutableStateOf<String?>(null) }
     var isLoadingImages by remember { mutableStateOf(false) }
 
-    LaunchedEffect(state.anime) {
+    LaunchedEffect(state.anime?.id) {
         state.anime?.let { anime ->
-            isLoadingImages = true
-            resolvedBanner = imageResolver.resolveBannerUrl(anime)
-            resolvedPoster = imageResolver.resolvePosterUrl(anime)
-            isLoadingImages = false
+            resolvedBanner = anime.banner?.takeIf { it.isNotBlank() }
+            resolvedPoster = anime.poster?.takeIf { it.isNotBlank() }
+            val needsResolution = resolvedBanner == null || resolvedPoster == null
+            if (needsResolution) {
+                isLoadingImages = resolvedPoster == null && resolvedBanner == null
+                resolvedBanner = imageResolver.resolveBannerUrl(anime) ?: resolvedBanner
+                resolvedPoster = imageResolver.resolvePosterUrl(anime) ?: resolvedPoster
+                isLoadingImages = false
+            }
         }
     }
 
@@ -133,10 +177,15 @@ fun DetailScreen(
         topBar = {
             TopAppBar(
                 title = {
-                    if (state.anime == null) {
+                    AnimatedVisibility(
+                        visible = state.anime == null || showStickyTopBar,
+                        enter = fadeIn(),
+                        exit = fadeOut()
+                    ) {
                         Text(
-                            text = animeTitle,
+                            text = state.anime?.title ?: animeTitle,
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = ErumiPrimaryText,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -148,18 +197,33 @@ fun DetailScreen(
                         modifier = Modifier
                             .padding(8.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f))
+                            .background(if (showStickyTopBar) ErumiElevatedSurface else Color.Black.copy(alpha = 0.6f))
                     ) {
                         Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ErumiPrimaryText)
                     }
                 },
                 actions = {
+                    if (showStickyTopBar && state.episodes.isNotEmpty() && state.anime != null) {
+                        val quickEp = state.lastWatchedEpisode ?: state.episodes.first().episodeNumber
+                        val quickResume = if (state.lastWatchedEpisode != null) state.lastWatchedPositionMs else 0L
+                        IconButton(
+                            onClick = {
+                                onPlayEpisode(animeTitle, quickEp, quickResume, state.anime?.id, resolvedPoster)
+                            },
+                            modifier = Modifier
+                                .padding(vertical = 8.dp)
+                                .clip(CircleShape)
+                                .background(ErumiPrimary)
+                        ) {
+                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Quick Play", tint = ErumiBackground)
+                        }
+                    }
                     IconButton(
                         onClick = { viewModel.toggleWatchlist() },
                         modifier = Modifier
                             .padding(8.dp)
                             .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.6f))
+                            .background(if (showStickyTopBar) ErumiElevatedSurface else Color.Black.copy(alpha = 0.6f))
                     ) {
                         Icon(
                             imageVector = if (state.isInWatchlist) Icons.Default.BookmarkAdded else Icons.Default.BookmarkBorder,
@@ -168,7 +232,7 @@ fun DetailScreen(
                         )
                     }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color.Transparent)
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarContainerColor)
             )
         }
     ) { _ ->
@@ -179,69 +243,77 @@ fun DetailScreen(
         } else if (anime == null && state.error != null) {
             ErrorView(message = state.error ?: "Failed to load anime details", onRetry = { viewModel.loadDetails() })
         } else if (anime != null) {
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(bottom = 80.dp)
-            ) {
-                // 1. Header Banner
-                item {
-                    Box(
+            Box(modifier = Modifier.fillMaxSize()) {
+                ErumiPullToRefreshBox(
+                    isRefreshing = state.isRefreshing,
+                    onRefresh = { viewModel.refresh() },
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    LazyColumn(
+                        state = listState,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .height(260.dp)
+                            .fillMaxSize()
+                            .navigationBarsPadding(),
+                        contentPadding = PaddingValues(bottom = if (isSelectionMode) 96.dp else 24.dp)
                     ) {
-                        if (isLoadingImages) {
-                            ErumiImagePlaceholder(
-                                modifier = Modifier.fillMaxSize(),
-                                title = anime.title
-                            )
-                        } else {
-                            SubcomposeAsyncImage(
-                                model = ImageRequest.Builder(LocalContext.current)
-                                    .data(resolvedBanner ?: resolvedPoster)
-                                    .crossfade(true)
-                                    .memoryCachePolicy(CachePolicy.ENABLED)
-                                    .diskCachePolicy(CachePolicy.ENABLED)
-                                    .build(),
-                                contentDescription = anime.title,
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier.fillMaxSize(),
-                                loading = {
-                                    ErumiImagePlaceholder(
-                                        modifier = Modifier.fillMaxSize(),
-                                        title = anime.title
-                                    )
-                                },
-                                error = {
-                                    ErumiImagePlaceholder(
-                                        modifier = Modifier.fillMaxSize(),
-                                        title = anime.title
-                                    )
-                                }
-                            )
-                        }
+                // 1. Header Banner + Overlapping Poster & Title
+                item {
+                    Box(modifier = Modifier.fillMaxWidth()) {
                         Box(
                             modifier = Modifier
-                                .fillMaxSize()
-                                .background(
-                                    Brush.verticalGradient(
-                                        listOf(
-                                            Color.Black.copy(alpha = 0.4f),
-                                            Color.Transparent,
-                                            ErumiBackground
+                                .fillMaxWidth()
+                                .height(248.dp)
+                        ) {
+                            if (isLoadingImages && resolvedBanner == null && resolvedPoster == null) {
+                                ErumiImagePlaceholder(
+                                    modifier = Modifier.fillMaxSize(),
+                                    title = anime.title
+                                )
+                            } else {
+                                SubcomposeAsyncImage(
+                                    model = ImageRequest.Builder(LocalContext.current)
+                                        .data(resolvedBanner ?: resolvedPoster)
+                                        .crossfade(true)
+                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .build(),
+                                    contentDescription = anime.title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize(),
+                                    loading = {
+                                        ErumiImagePlaceholder(
+                                            modifier = Modifier.fillMaxSize(),
+                                            title = anime.title
+                                        )
+                                    },
+                                    error = {
+                                        ErumiImagePlaceholder(
+                                            modifier = Modifier.fillMaxSize(),
+                                            title = anime.title
+                                        )
+                                    }
+                                )
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(
+                                        Brush.verticalGradient(
+                                            listOf(
+                                                Color.Black.copy(alpha = 0.45f),
+                                                Color.Transparent,
+                                                ErumiBackground
+                                            )
                                         )
                                     )
-                                )
-                        )
-                    }
-                }
+                            )
+                        }
 
-                // 2. Poster & Main Info
-                item {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
                         Row(
                             horizontalArrangement = Arrangement.spacedBy(14.dp),
-                            modifier = Modifier.offset(y = (-40).dp)
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 176.dp, start = 16.dp, end = 16.dp)
                         ) {
                             // Poster
                             Box(
@@ -252,7 +324,7 @@ fun DetailScreen(
                                     .background(ErumiElevatedSurface)
                                     .border(1.5.dp, ErumiBorder, RoundedCornerShape(12.dp))
                             ) {
-                                if (isLoadingImages) {
+                                if (isLoadingImages && resolvedPoster == null) {
                                     ErumiImagePlaceholder(
                                         modifier = Modifier.fillMaxSize(),
                                         title = anime.title
@@ -285,14 +357,19 @@ fun DetailScreen(
                             }
 
                             // Details Text
-                            Column(modifier = Modifier.weight(1f)) {
-                                Spacer(modifier = Modifier.height(44.dp))
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(top = 56.dp)
+                            ) {
                                 Text(
                                     text = anime.englishName ?: anime.title,
                                     style = MaterialTheme.typography.titleLarge.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 19.sp
-                                    )
+                                    ),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                                 anime.romajiName?.let {
                                     Text(
@@ -337,6 +414,13 @@ fun DetailScreen(
                                 }
                             }
                         }
+                    }
+                    Spacer(modifier = Modifier.height(16.dp))
+                }
+
+                // 2. Main Info & Actions
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp)) {
 
                         // Play Action Button
                         val targetEp = state.lastWatchedEpisode ?: 1
@@ -368,8 +452,9 @@ fun DetailScreen(
 
                         // Genres
                         if (anime.genres.isNotEmpty()) {
+                            val uniqueGenres = remember(anime.genres) { anime.genres.distinct() }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(anime.genres) { g ->
+                                items(uniqueGenres, key = { it }) { g ->
                                     Surface(
                                         color = ErumiElevatedSurface,
                                         shape = RoundedCornerShape(12.dp)
@@ -386,8 +471,12 @@ fun DetailScreen(
                         }
 
                         // Synopsis
-                        anime.description?.let { desc ->
-                            val cleanDesc = desc.replace(Regex("""<[^>]*>"""), "").trim()
+                        anime.description?.takeIf { it.isNotBlank() }?.let { desc ->
+                            val cleanDesc = remember(desc) {
+                                HtmlCompat.fromHtml(desc, HtmlCompat.FROM_HTML_MODE_LEGACY)
+                                    .toString()
+                                    .trim()
+                            }
                             Text(
                                 text = "Synopsis",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
@@ -423,7 +512,10 @@ fun DetailScreen(
                             )
                             Spacer(modifier = Modifier.height(8.dp))
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                items(anime.relations) { rel ->
+                                items(
+                                    items = anime.relations,
+                                    key = { "${it.id}_${it.relationType}_${it.title}" }
+                                ) { rel ->
                                     Surface(
                                         color = ErumiElevatedSurface,
                                         shape = RoundedCornerShape(10.dp),
@@ -450,22 +542,102 @@ fun DetailScreen(
                             Spacer(modifier = Modifier.height(16.dp))
                         }
 
-                        // Episode List Header with Toggle
+                        // Episode List Header with Batch Actions + Toggle
+                        val next5Episodes = remember(state.episodes, state.lastWatchedEpisode, state.downloadsMap) {
+                            val startAfter = state.lastWatchedEpisode ?: 0
+                            state.episodes
+                                .asSequence()
+                                .filter { it.episodeNumber > startAfter }
+                                .filter {
+                                    val st = state.downloadsMap[it.episodeNumber]?.status
+                                    st != DownloadStatus.COMPLETED && st != DownloadStatus.DOWNLOADING && st != DownloadStatus.PENDING
+                                }
+                                .take(5)
+                                .map { it.episodeNumber }
+                                .toList()
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "Episodes",
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column {
+                                Text(
+                                    text = "Episodes",
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                )
                                 Text(
                                     text = "${state.episodes.size} Episodes",
-                                    style = MaterialTheme.typography.labelMedium.copy(color = ErumiSecondaryText)
+                                    style = MaterialTheme.typography.labelSmall.copy(color = ErumiMuted)
                                 )
-                                IconButton(onClick = { isGridMode = !isGridMode }) {
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (next5Episodes.isNotEmpty() && !isSelectionMode) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = ErumiPrimary.copy(alpha = 0.14f),
+                                        modifier = Modifier
+                                            .border(0.5.dp, ErumiPrimary.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable { viewModel.downloadEpisodes(next5Episodes) }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Download,
+                                                contentDescription = null,
+                                                tint = ErumiPrimary,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = "Next ${next5Episodes.size}",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = ErumiPrimary
+                                            )
+                                        }
+                                    }
+                                }
+                                if (state.episodes.isNotEmpty()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isSelectionMode) ErumiPrimary else ErumiElevatedSurface,
+                                        modifier = Modifier
+                                            .border(0.5.dp, if (isSelectionMode) ErumiPrimary else ErumiHairline, RoundedCornerShape(8.dp))
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                isSelectionMode = !isSelectionMode
+                                                if (!isSelectionMode) selectedEpisodes = emptySet()
+                                            }
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Checklist,
+                                                contentDescription = "Batch select",
+                                                tint = if (isSelectionMode) ErumiBackground else ErumiSecondaryText,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                            Text(
+                                                text = if (isSelectionMode) "Done" else "Select",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = if (isSelectionMode) ErumiBackground else ErumiSecondaryText
+                                            )
+                                        }
+                                    }
+                                }
+                                IconButton(
+                                    onClick = { isGridMode = !isGridMode },
+                                    modifier = Modifier.size(34.dp)
+                                ) {
                                     Icon(
                                         imageVector = if (isGridMode) Icons.AutoMirrored.Filled.ViewList else Icons.Default.GridView,
                                         contentDescription = if (isGridMode) "List View" else "Grid View",
@@ -533,7 +705,10 @@ fun DetailScreen(
                 } else if (isGridMode) {
                     // Grid Mode: 5 episodes per row
                     val gridChunked = visibleEpisodes.chunked(5)
-                    items(gridChunked.size) { rowIndex ->
+                    items(
+                        count = gridChunked.size,
+                        key = { rowIndex -> "grid_${gridChunked[rowIndex].first().episodeNumber}" }
+                    ) { rowIndex ->
                         val rowEps = gridChunked[rowIndex]
                         Row(
                             modifier = Modifier
@@ -543,14 +718,26 @@ fun DetailScreen(
                         ) {
                             rowEps.forEach { ep ->
                                 val isCurrent = state.lastWatchedEpisode == ep.episodeNumber
+                                val isSelected = ep.episodeNumber in selectedEpisodes
+                                val isWatched = ep.episodeNumber in state.watchedEpisodes
                                 val downloadItem = state.downloadsMap[ep.episodeNumber]
                                 EpisodeGridItem(
                                     ep = ep,
                                     isCurrent = isCurrent,
+                                    isSelected = isSelected,
+                                    isWatched = isWatched,
                                     download = downloadItem,
                                     onClick = {
-                                        val resume = if (isCurrent) state.lastWatchedPositionMs else 0L
-                                        onPlayEpisode(animeTitle, ep.episodeNumber, resume, anime.id, resolvedPoster)
+                                        if (isSelectionMode) {
+                                            selectedEpisodes = if (isSelected) selectedEpisodes - ep.episodeNumber else selectedEpisodes + ep.episodeNumber
+                                        } else {
+                                            val resume = if (isCurrent) state.lastWatchedPositionMs else 0L
+                                            onPlayEpisode(animeTitle, ep.episodeNumber, resume, anime.id, resolvedPoster)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        isSelectionMode = true
+                                        selectedEpisodes = selectedEpisodes + ep.episodeNumber
                                     },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -562,24 +749,45 @@ fun DetailScreen(
                     }
                 } else {
                     // List Mode
-                    items(visibleEpisodes) { ep ->
+                    items(visibleEpisodes, key = { it.episodeNumber }) { ep ->
                         val isCurrent = state.lastWatchedEpisode == ep.episodeNumber
+                        val isSelected = ep.episodeNumber in selectedEpisodes
+                        val isWatched = ep.episodeNumber in state.watchedEpisodes
                         val downloadItem = state.downloadsMap[ep.episodeNumber]
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 5.dp)
                                 .clip(RoundedCornerShape(10.dp))
-                                .background(if (isCurrent) ErumiElevatedSurface else ErumiSurface)
+                                .background(
+                                    when {
+                                        isSelected -> ErumiPrimary.copy(alpha = 0.14f)
+                                        isCurrent -> ErumiElevatedSurface
+                                        else -> ErumiSurface
+                                    }
+                                )
                                 .border(
-                                    1.dp,
-                                    if (isCurrent) ErumiPrimary else ErumiBorder,
+                                    0.75.dp,
+                                    when {
+                                        isSelected || isCurrent -> ErumiPrimary
+                                        else -> ErumiHairline
+                                    },
                                     RoundedCornerShape(10.dp)
                                 )
-                                .clickable {
-                                    val resume = if (isCurrent) state.lastWatchedPositionMs else 0L
-                                    onPlayEpisode(animeTitle, ep.episodeNumber, resume, anime.id, resolvedPoster)
-                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedEpisodes = if (isSelected) selectedEpisodes - ep.episodeNumber else selectedEpisodes + ep.episodeNumber
+                                        } else {
+                                            val resume = if (isCurrent) state.lastWatchedPositionMs else 0L
+                                            onPlayEpisode(animeTitle, ep.episodeNumber, resume, anime.id, resolvedPoster)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        isSelectionMode = true
+                                        selectedEpisodes = selectedEpisodes + ep.episodeNumber
+                                    }
+                                )
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
@@ -588,6 +796,21 @@ fun DetailScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                if (isSelectionMode) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(if (isSelected) ErumiPrimary else Color.Transparent)
+                                            .border(1.5.dp, if (isSelected) ErumiPrimary else ErumiMuted, CircleShape),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSelected) {
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = ErumiBackground, modifier = Modifier.size(14.dp))
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                }
                                 Surface(
                                     color = if (isCurrent) ErumiPrimary else ErumiElevatedSurface,
                                     shape = RoundedCornerShape(6.dp)
@@ -607,7 +830,11 @@ fun DetailScreen(
                                         text = ep.title,
                                         style = MaterialTheme.typography.bodyMedium.copy(
                                             fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isCurrent) ErumiSecondary else ErumiPrimaryText
+                                            color = when {
+                                                isCurrent -> ErumiPrimary
+                                                isWatched -> ErumiMuted
+                                                else -> ErumiPrimaryText
+                                            }
                                         ),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -616,7 +843,7 @@ fun DetailScreen(
                                         status = downloadItem?.status,
                                         progress = downloadItem?.progress ?: 0,
                                         downloadedBytes = downloadItem?.downloadedBytes ?: 0L,
-                                        fallbackText = "Sub / Dub Available"
+                                        fallbackText = if (isWatched) "Watched" else "Sub / Dub Available"
                                     )
                                 }
                             }
@@ -628,7 +855,7 @@ fun DetailScreen(
                                 when (downloadItem?.status) {
                                     DownloadStatus.COMPLETED -> {
                                         IconButton(
-                                            onClick = { viewModel.deleteDownload(ep.episodeNumber) },
+                                            onClick = { pendingDeleteEpisode = ep.episodeNumber },
                                             modifier = Modifier.size(36.dp)
                                         ) {
                                             Icon(
@@ -710,30 +937,141 @@ fun DetailScreen(
                     }
                 }
             }
+                }
+
+                // Multi-Select Batch Action Bar
+                AnimatedVisibility(
+                    visible = isSelectionMode,
+                    enter = slideInVertically { it } + fadeIn(),
+                    exit = slideOutVertically { it } + fadeOut(),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    val allChunkNumbers = remember(visibleEpisodes) { visibleEpisodes.map { it.episodeNumber }.toSet() }
+                    val allSelected = allChunkNumbers.isNotEmpty() && allChunkNumbers.all { it in selectedEpisodes }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = ErumiElevatedSurface,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(0.75.dp, ErumiPrimary.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${selectedEpisodes.size} selected",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = ErumiPrimaryText
+                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TextButton(onClick = {
+                                    selectedEpisodes = if (allSelected) emptySet() else allChunkNumbers
+                                }) {
+                                    Text(if (allSelected) "None" else "All", color = ErumiSecondaryText)
+                                }
+                                TextButton(
+                                    enabled = selectedEpisodes.isNotEmpty(),
+                                    onClick = {
+                                        viewModel.downloadEpisodes(selectedEpisodes.sorted())
+                                        isSelectionMode = false
+                                        selectedEpisodes = emptySet()
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Download, contentDescription = null, modifier = Modifier.size(16.dp), tint = ErumiPrimary)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Download", color = ErumiPrimary, fontWeight = FontWeight.SemiBold)
+                                }
+                                TextButton(
+                                    enabled = selectedEpisodes.isNotEmpty(),
+                                    onClick = {
+                                        viewModel.markEpisodesWatched(selectedEpisodes.sorted())
+                                        isSelectionMode = false
+                                        selectedEpisodes = emptySet()
+                                    }
+                                ) {
+                                    Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(16.dp), tint = ErumiPrimaryText)
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Watched", color = ErumiPrimaryText)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        pendingDeleteEpisode?.let { epNum ->
+            AlertDialog(
+                onDismissRequest = { pendingDeleteEpisode = null },
+                containerColor = ErumiElevatedSurface,
+                title = { Text("Remove Download?", color = ErumiPrimaryText) },
+                text = { Text("Delete downloaded Episode $epNum from offline storage?", color = ErumiSecondaryText) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.deleteDownload(epNum)
+                            pendingDeleteEpisode = null
+                        }
+                    ) {
+                        Text("Delete", color = ErumiError)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { pendingDeleteEpisode = null }) {
+                        Text("Cancel", color = ErumiSecondaryText)
+                    }
+                }
+            )
         }
     }
 }
 
 // Grid episode item component
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun EpisodeGridItem(
     ep: com.erumi.nativeapp.domain.model.Episode,
     isCurrent: Boolean,
+    isSelected: Boolean = false,
+    isWatched: Boolean = false,
     download: com.erumi.nativeapp.domain.model.DownloadItem?,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(
         modifier = modifier
             .aspectRatio(1f)
             .clip(RoundedCornerShape(8.dp))
-            .background(if (isCurrent) ErumiElevatedSurface else ErumiSurface)
+            .background(
+                when {
+                    isSelected -> ErumiPrimary.copy(alpha = 0.18f)
+                    isCurrent -> ErumiElevatedSurface
+                    else -> ErumiSurface
+                }
+            )
             .border(
                 1.dp,
-                if (isCurrent) ErumiPrimary else ErumiBorder,
+                when {
+                    isSelected || isCurrent -> ErumiPrimary
+                    else -> ErumiBorder
+                },
                 RoundedCornerShape(8.dp)
             )
-            .clickable { onClick() }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
     ) {
         Column(
             modifier = Modifier
@@ -750,7 +1088,11 @@ private fun EpisodeGridItem(
                     text = ep.episodeNumber.toString(),
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
-                        color = if (isCurrent) ErumiBackground else ErumiPrimaryText
+                        color = when {
+                            isCurrent -> ErumiBackground
+                            isWatched -> ErumiMuted
+                            else -> ErumiPrimaryText
+                        }
                     ),
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
                 )

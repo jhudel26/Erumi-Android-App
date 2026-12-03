@@ -1,13 +1,33 @@
-# Add project specific ProGuard rules here.
+# Project ProGuard / R8 Rules
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
+
+# Room Database & Entities
+-keep class * extends androidx.room.RoomDatabase
 -keepclassmembers class * {
     @androidx.room.* *;
 }
--keep class com.erumi.nativeapp.data.local.entity.** { *; }
--keep class com.erumi.nativeapp.data.remote.model.** { *; }
--keep class com.erumi.nativeapp.domain.model.** { *; }
--keep class com.erumi.nativeapp.core.updater.** { *; }
--keep class com.erumi.nativeapp.core.image.providers.** { *; }
 -keep class com.erumi.nativeapp.core.database.entity.** { *; }
 -keep class com.erumi.nativeapp.manga.data.local.** { *; }
+
+# Gson TypeTokens & Serialized Models
+-keep class * extends com.google.gson.reflect.TypeToken
+-keep class * {
+    @com.google.gson.annotations.SerializedName <fields>;
+}
+-keep class com.erumi.nativeapp.domain.model.** { *; }
 -keep class com.erumi.nativeapp.manga.domain.models.** { *; }
+-keep class com.erumi.nativeapp.core.updater.UpdateManifest { *; }
+-keep class com.erumi.nativeapp.core.image.providers.** { *; }
+
+# Media3 / ExoPlayer & Custom DataSources / Services
+-keep class com.erumi.nativeapp.core.network.** { *; }
+-keep class com.erumi.nativeapp.core.download.ErumiDownloadService { *; }
+-keep class com.erumi.nativeapp.manga.data.download.MangaDownloadWorker { *; }
+
+# Suppress benign third-party reflection / platform warnings
+-dontwarn okhttp3.**
+-dontwarn okio.**
+-dontwarn org.jsoup.**
+-dontwarn org.conscrypt.**
+-dontwarn org.bouncycastle.**
+-dontwarn org.openjsse.**

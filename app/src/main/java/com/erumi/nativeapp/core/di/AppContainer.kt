@@ -7,9 +7,11 @@ import com.erumi.nativeapp.data.repository.UserLibraryRepository
 import com.erumi.nativeapp.engine.resolver.EpisodeResolver
 import com.erumi.nativeapp.engine.sources.AllAnimeSource
 import com.erumi.nativeapp.engine.sources.AniListSource
+import com.erumi.nativeapp.manga.data.download.MangaDownloadManager
 import com.erumi.nativeapp.manga.data.local.MangaPreferencesDataStore
 import com.erumi.nativeapp.manga.data.repository.MangaRepository
 import com.erumi.nativeapp.manga.data.sources.MangaSourceManager
+import com.google.gson.Gson
 
 /**
  * Lightweight application-scoped dependency container so repositories and
@@ -17,6 +19,8 @@ import com.erumi.nativeapp.manga.data.sources.MangaSourceManager
  */
 class AppContainer(context: Context) {
     private val appContext = context.applicationContext
+
+    val gson: Gson by lazy { Gson() }
 
     val allAnimeSource: AllAnimeSource by lazy { AllAnimeSource() }
     val aniListSource: AniListSource by lazy { AniListSource() }
@@ -34,14 +38,14 @@ class AppContainer(context: Context) {
     val animeRepository: AnimeRepository by lazy {
         AnimeRepository(
             context = appContext,
-            allAnimeSource = allAnimeSource,
+            allAnimeSource = aniListSource.let { allAnimeSource },
             aniListSource = aniListSource,
             episodeResolver = episodeResolver
         )
     }
 
     val userLibraryRepository: UserLibraryRepository by lazy {
-        UserLibraryRepository(appContext)
+        UserLibraryRepository(appContext, gson = gson)
     }
 
     val mangaSourceManager: MangaSourceManager by lazy {
@@ -50,6 +54,10 @@ class AppContainer(context: Context) {
 
     val mangaPreferencesDataStore: MangaPreferencesDataStore by lazy {
         MangaPreferencesDataStore(appContext)
+    }
+
+    val mangaDownloadManager: MangaDownloadManager by lazy {
+        MangaDownloadManager(appContext, mangaPreferencesDataStore)
     }
 
     val mangaRepository: MangaRepository by lazy {

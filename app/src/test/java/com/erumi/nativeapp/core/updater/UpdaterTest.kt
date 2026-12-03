@@ -116,32 +116,40 @@ class UpdaterTest {
     }
 
     @Test
+    fun `rejects empty allowedHosts fail-closed`() {
+        val result = UpdateManifestValidator.validate(
+            manifest = sampleManifest(),
+            allowedHosts = emptySet(),
+            publicKeyBase64 = ""
+        )
+        assertTrue(result is ManifestValidationResult.Invalid)
+    }
+
+    @Test
     fun `version evaluation returns UpToDate when installed equals remote`() {
         val manifest = sampleManifest(versionCode = 5)
-        val isUnsupported = 5L < manifest.minimumSupportedVersion.toLong()
-        val isNewer = manifest.versionCode.toLong() > 5L
-        assertFalse(isUnsupported)
-        assertFalse(isNewer)
+        val result = UpdateChecker.evaluateManifest(manifest, installedVersionCode = 5L, installedVersionName = "1.3.0")
+        assertTrue(result is UpdateCheckResult.UpToDate)
     }
 
     @Test
     fun `version evaluation returns optional update when remote is newer`() {
         val manifest = sampleManifest(versionCode = 6, mandatory = false, minimumSupportedVersion = 4)
-        val installed = 5L
-        val isUnsupported = installed < manifest.minimumSupportedVersion.toLong()
-        val isNewer = manifest.versionCode.toLong() > installed
-        assertTrue(isNewer)
-        assertFalse(isUnsupported)
-        assertFalse(manifest.mandatory || isUnsupported)
+        val result = UpdateChecker.evaluateManifest(manifest, installedVersionCode = 5L, installedVersionName = "1.3.0")
+        assertTrue(result is UpdateCheckResult.UpdateAvailable)
+        val available = result as UpdateCheckResult.UpdateAvailable
+        assertFalse(available.isMandatory)
+        assertFalse(available.isUnsupportedVersion)
     }
 
     @Test
     fun `version evaluation returns mandatory when below minimumSupportedVersion`() {
         val manifest = sampleManifest(versionCode = 8, mandatory = false, minimumSupportedVersion = 6)
-        val installed = 5L
-        val isUnsupported = installed < manifest.minimumSupportedVersion.toLong()
-        assertTrue(isUnsupported)
-        assertTrue(manifest.mandatory || isUnsupported)
-        assertEquals(8, manifest.versionCode)
+        val result = UpdateChecker.evaluateManifest(manifest, installedVersionCode = 5L, installedVersionName = "1.3.0")
+        assertTrue(result is UpdateCheckResult.UpdateAvailable)
+        val available = result as UpdateCheckResult.UpdateAvailable
+        assertTrue(available.isUnsupportedVersion)
+        assertTrue(available.isMandatory)
+        assertEquals(8, available.manifest.versionCode)
     }
 }

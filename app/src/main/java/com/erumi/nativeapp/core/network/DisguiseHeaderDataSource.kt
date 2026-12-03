@@ -1,6 +1,7 @@
 ﻿package com.erumi.nativeapp.core.network
 
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -11,8 +12,6 @@ import java.io.ByteArrayOutputStream
  * If the CDN prepended a 1x1 PNG disguise header (\x89PNG ... IEND + CRC)
  * to mask MPEG-TS chunks as image files (anti-hotlink defense), this DataSource
  * strips the disguise bytes on-the-fly and presents pure TS packets to ExoPlayer.
- *
- * Handles split-buffer reads where IEND spans across buffer boundaries (B11).
  */
 class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
 
@@ -21,8 +20,8 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
     private val pngSignature = byteArrayOf(0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte())
     private val iendSignature = "IEND".toByteArray(Charsets.US_ASCII)
 
-    // Accumulation buffer for header stripping across chunk boundaries
     private val headerBuffer = ByteArrayOutputStream()
+    private val tempBuf = ByteArray(8192)
     private var leftoverBuffer: ByteArray? = null
     private var leftoverOffset = 0
 
@@ -53,7 +52,6 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
     override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
         if (length == 0) return 0
 
-        // Serve leftover bytes from previous header unmasking
         leftoverBuffer?.let { leftover ->
             val remaining = leftover.size - leftoverOffset
             val toCopy = minOf(remaining, length)
@@ -70,30 +68,22 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
             return upstream.read(buffer, offset, length)
         }
 
-        // Inspection & stripping loop with multi-read accumulation
-        val tempBuf = ByteArray(8192)
         while (!disguiseCheckComplete) {
             val bytesRead = upstream.read(tempBuf, 0, tempBuf.size)
-            if (bytesRead <= 0) {
-                // EOF before header check finished: return accumulated bytes if any
+            if (bytesRead == C.RESULT_END_OF_INPUT) {
                 val accumulated = headerBuffer.toByteArray()
+                headerBuffer.reset()
                 if (accumulated.isNotEmpty()) {
                     disguiseCheckComplete = true
-                    val toCopy = minOf(accumulated.size, length)
-                    System.arraycopy(accumulated, 0, buffer, offset, toCopy)
-                    if (accumulated.size > toCopy) {
-                        leftoverBuffer = accumulated
-                        leftoverOffset = toCopy
-                    }
-                    return toCopy
+                    return drainToOutput(accumulated, 0, accumulated.size, buffer, offset, length)
                 }
-                return bytesRead
+                return C.RESULT_END_OF_INPUT
             }
+            if (bytesRead == 0) continue
 
             headerBuffer.write(tempBuf, 0, bytesRead)
             val current = headerBuffer.toByteArray()
 
-            // Check signature if not yet confirmed
             if (!isPngDisguised) {
                 if (current.size >= 4) {
                     if (current[0] == pngSignature[0] &&
@@ -103,66 +93,87 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
                     ) {
                         isPngDisguised = true
                     } else {
-                        // Not a PNG-disguised stream; drain accumulated buffer
                         disguiseCheckComplete = true
-                        val toCopy = minOf(current.size, length)
-                        System.arraycopy(current, 0, buffer, offset, toCopy)
-                        if (current.size > toCopy) {
-                            leftoverBuffer = current
-                            leftoverOffset = toCopy
-                        }
-                        return toCopy
+                        headerBuffer.reset()
+                        return drainToOutput(current, 0, current.size, buffer, offset, length)
                     }
                 } else {
-                    continue // Need more bytes to check 4-byte signature
+                    continue
                 }
             }
 
-            // Search accumulated buffer for IEND + 4 bytes CRC
-            var iendPos = -1
-            val maxScan = current.size - 8
-            for (i in 0..maxScan) {
-                if (current[i] == iendSignature[0] &&
-                    current[i + 1] == iendSignature[1] &&
-                    current[i + 2] == iendSignature[2] &&
-                    current[i + 3] == iendSignature[3]
-                ) {
-                    iendPos = i + 8 // 4 bytes IEND + 4 bytes CRC
-                    break
-                }
-            }
-
-            if (iendPos != -1) {
+            val iendEndOffset = findPngEndOffset(current)
+            if (iendEndOffset != -1) {
                 disguiseCheckComplete = true
-                val payloadSize = current.size - iendPos
+                headerBuffer.reset()
+                val payloadSize = current.size - iendEndOffset
                 if (payloadSize > 0) {
-                    val toCopy = minOf(payloadSize, length)
-                    System.arraycopy(current, iendPos, buffer, offset, toCopy)
-                    if (payloadSize > toCopy) {
-                        val leftover = ByteArray(payloadSize - toCopy)
-                        System.arraycopy(current, iendPos + toCopy, leftover, 0, leftover.size)
-                        leftoverBuffer = leftover
-                        leftoverOffset = 0
-                    }
-                    return toCopy
+                    return drainToOutput(current, iendEndOffset, payloadSize, buffer, offset, length)
                 }
-                // If IEND was at the very end of accumulated bytes, next iteration reads video payload
                 continue
             }
 
-            // Sanity cap: if we accumulated over 64 KB with no IEND, abort disguise stripping
             if (headerBuffer.size() > 65536) {
                 disguiseCheckComplete = true
-                val toCopy = minOf(current.size, length)
-                System.arraycopy(current, 0, buffer, offset, toCopy)
-                if (current.size > toCopy) {
-                    leftoverBuffer = current
-                    leftoverOffset = toCopy
-                }
-                return toCopy
+                headerBuffer.reset()
+                return drainToOutput(current, 0, current.size, buffer, offset, length)
             }
         }
 
         return upstream.read(buffer, offset, length)
+    }
+
+    private fun findPngEndOffset(data: ByteArray): Int {
+        // First try strict PNG chunk framing (after 8-byte PNG signature)
+        if (data.size >= 8) {
+            var pos = 8
+            while (pos + 12 <= data.size) {
+                val chunkLen = ((data[pos].toInt() and 0xFF) shl 24) or
+                    ((data[pos + 1].toInt() and 0xFF) shl 16) or
+                    ((data[pos + 2].toInt() and 0xFF) shl 8) or
+                    (data[pos + 3].toInt() and 0xFF)
+                if (chunkLen < 0 || chunkLen > 65536) break
+                val isIend = data[pos + 4] == iendSignature[0] &&
+                    data[pos + 5] == iendSignature[1] &&
+                    data[pos + 6] == iendSignature[2] &&
+                    data[pos + 7] == iendSignature[3]
+                val nextPos = pos + 8 + chunkLen + 4
+                if (nextPos > data.size) return -1 // Chunk still incomplete
+                if (isIend) return nextPos
+                pos = nextPos
+            }
+        }
+        // Fallback linear scan for truncated/non-standard 8-byte PNG headers
+        val maxScan = data.size - 8
+        for (i in 0..maxScan) {
+            if (data[i] == iendSignature[0] &&
+                data[i + 1] == iendSignature[1] &&
+                data[i + 2] == iendSignature[2] &&
+                data[i + 3] == iendSignature[3]
+            ) {
+                return i + 8
+            }
+        }
+        return -1
+    }
+
+    private fun drainToOutput(
+        source: ByteArray,
+        sourceOffset: Int,
+        sourceLength: Int,
+        dest: ByteArray,
+        destOffset: Int,
+        destLength: Int
+    ): Int {
+        val toCopy = minOf(sourceLength, destLength)
+        System.arraycopy(source, sourceOffset, dest, destOffset, toCopy)
+        if (sourceLength > toCopy) {
+            val rem = sourceLength - toCopy
+            val leftover = ByteArray(rem)
+            System.arraycopy(source, sourceOffset + toCopy, leftover, 0, rem)
+            leftoverBuffer = leftover
+            leftoverOffset = 0
+        }
+        return toCopy
     }
 }

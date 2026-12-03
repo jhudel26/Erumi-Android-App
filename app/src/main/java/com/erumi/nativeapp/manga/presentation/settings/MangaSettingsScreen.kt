@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
@@ -27,10 +28,9 @@ import androidx.compose.material.icons.filled.CleaningServices
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.ui.platform.LocalContext
-import com.erumi.nativeapp.core.updater.UpdateManager
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -55,19 +55,23 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.erumi.nativeapp.BuildConfig
-import com.erumi.nativeapp.manga.data.local.MangaPreferencesDataStore
 import com.erumi.nativeapp.ErumiApplication
+import com.erumi.nativeapp.core.updater.UpdateManager
+import com.erumi.nativeapp.manga.data.sources.MangaSourceManager
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadSettings
 import com.erumi.nativeapp.manga.domain.models.MangaImageScale
 import com.erumi.nativeapp.manga.domain.models.MangaReaderSettings
 import com.erumi.nativeapp.manga.domain.models.MangaReadingDirection
 import com.erumi.nativeapp.manga.domain.models.MangaReadingMode
+import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
 import com.erumi.nativeapp.shared.ui.tour.ErumiTourStep
 import com.erumi.nativeapp.shared.ui.tour.LocalErumiTourState
 import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
@@ -75,24 +79,31 @@ import com.erumi.nativeapp.shared.ui.tour.tourHighlight
 import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
+import com.erumi.nativeapp.ui.theme.ErumiError
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondary
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
 import com.erumi.nativeapp.ui.theme.ErumiSurface
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 class MangaSettingsViewModel(application: Application) : AndroidViewModel(application) {
-    private val prefs = MangaPreferencesDataStore(application)
-    private val repo = ErumiApplication.container(application).mangaRepository
+    private val container = ErumiApplication.container(application)
+    private val prefs = container.mangaPreferencesDataStore
+    private val repo = container.mangaRepository
 
     val readerSettings = prefs.readerSettings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MangaReaderSettings())
     val downloadSettings = prefs.downloadSettings.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MangaDownloadSettings())
+    val activeSourceId: StateFlow<String> = repo.observeActiveSourceId()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), MangaSourceManager.AUTO_SOURCE_ID)
+    val sources: List<MangaSourceInfo> = repo.listSources()
 
     fun updateReader(settings: MangaReaderSettings) = viewModelScope.launch { prefs.updateReaderSettings(settings) }
     fun updateDownloads(settings: MangaDownloadSettings) = viewModelScope.launch { prefs.updateDownloadSettings(settings) }
+    fun setActiveSource(sourceId: String) = viewModelScope.launch { repo.setActiveSource(sourceId) }
     fun clearHistory() = viewModelScope.launch { repo.clearHistory() }
 }
 
@@ -100,16 +111,18 @@ class MangaSettingsViewModel(application: Application) : AndroidViewModel(applic
 @Composable
 fun MangaSettingsScreen(
     onSwitchExperience: () -> Unit,
-    onBack: () -> Unit = {},
     onReplayTour: (() -> Unit)? = null,
     viewModel: MangaSettingsViewModel = viewModel()
 ) {
     val reader by viewModel.readerSettings.collectAsState()
     val downloads by viewModel.downloadSettings.collectAsState()
+    val activeSourceId by viewModel.activeSourceId.collectAsState()
 
     var showReadingModeDialog by remember { mutableStateOf(false) }
     var showDirectionDialog by remember { mutableStateOf(false) }
     var showImageScaleDialog by remember { mutableStateOf(false) }
+    var showSourceDialog by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var showTutorial by remember { mutableStateOf(false) }
 
     val listState = rememberLazyListState()
@@ -118,10 +131,18 @@ fun MangaSettingsScreen(
     LaunchedEffect(tourState?.currentStep) {
         when (tourState?.currentStep) {
             ErumiTourStep.MANGA_SETTINGS_READER -> listState.animateScrollToItem(0)
-            ErumiTourStep.MANGA_SETTINGS_DOWNLOADS -> listState.animateScrollToItem(1)
-            ErumiTourStep.MANGA_SETTINGS_STORAGE -> listState.animateScrollToItem(2)
-            ErumiTourStep.MANGA_SETTINGS_EXPERIENCE -> listState.animateScrollToItem(3)
+            ErumiTourStep.MANGA_SETTINGS_DOWNLOADS -> listState.animateScrollToItem(2)
+            ErumiTourStep.MANGA_SETTINGS_STORAGE -> listState.animateScrollToItem(3)
+            ErumiTourStep.MANGA_SETTINGS_EXPERIENCE -> listState.animateScrollToItem(4)
             else -> Unit
+        }
+    }
+
+    val activeSourceLabel = remember(activeSourceId, viewModel.sources) {
+        if (activeSourceId == MangaSourceManager.AUTO_SOURCE_ID) {
+            "All Sources (Auto)"
+        } else {
+            viewModel.sources.firstOrNull { it.id == activeSourceId }?.name ?: activeSourceId
         }
     }
 
@@ -143,7 +164,7 @@ fun MangaSettingsScreen(
                 .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 80.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
         ) {
             // READER SETTINGS
             item {
@@ -190,6 +211,21 @@ fun MangaSettingsScreen(
                 }
             }
 
+            // SOURCES
+            item {
+                SettingsSection(
+                    title = "CATALOG SOURCES",
+                    modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_SOURCE)
+                ) {
+                    SettingsItem(
+                        icon = Icons.Default.Public,
+                        title = "Active Source",
+                        subtitle = activeSourceLabel,
+                        onClick = { showSourceDialog = true }
+                    )
+                }
+            }
+
             // DOWNLOADS
             item {
                 SettingsSection(
@@ -216,7 +252,7 @@ fun MangaSettingsScreen(
                         icon = Icons.Default.CleaningServices,
                         title = "Clear Reading History",
                         subtitle = "Remove all reading history",
-                        onClick = { viewModel.clearHistory() }
+                        onClick = { showClearHistoryConfirm = true }
                     )
                 }
             }
@@ -278,6 +314,67 @@ fun MangaSettingsScreen(
             com.erumi.nativeapp.shared.ui.components.ExperienceTutorialDialog(
                 experience = com.erumi.nativeapp.manga.data.local.ErumiExperience.MANGA,
                 onDismiss = { showTutorial = false }
+            )
+        }
+
+        if (showSourceDialog) {
+            val entries = listOf(MangaSourceManager.AUTO_SOURCE_ID to "All Sources (Auto)") +
+                viewModel.sources.map { it.id to it.name }
+            AlertDialog(
+                onDismissRequest = { showSourceDialog = false },
+                title = { Text(text = "Select Catalog Source", color = ErumiPrimaryText) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        entries.forEach { (id, label) ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        viewModel.setActiveSource(id)
+                                        showSourceDialog = false
+                                    }
+                                    .padding(vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(text = label, color = ErumiPrimaryText)
+                                if (activeSourceId == id) {
+                                    Icon(imageVector = Icons.Default.Check, contentDescription = null, tint = ErumiPrimary)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showSourceDialog = false }) {
+                        Text(text = "Done", color = ErumiPrimary)
+                    }
+                },
+                containerColor = ErumiElevatedSurface
+            )
+        }
+
+        if (showClearHistoryConfirm) {
+            AlertDialog(
+                onDismissRequest = { showClearHistoryConfirm = false },
+                containerColor = ErumiElevatedSurface,
+                title = { Text(text = "Clear Reading History?", color = ErumiPrimaryText) },
+                text = { Text(text = "This will permanently remove all saved reading history entries.", color = ErumiSecondaryText) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            viewModel.clearHistory()
+                            showClearHistoryConfirm = false
+                        }
+                    ) {
+                        Text(text = "Clear All", color = ErumiError)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showClearHistoryConfirm = false }) {
+                        Text(text = "Cancel", color = ErumiSecondaryText)
+                    }
+                }
             )
         }
 
@@ -469,6 +566,11 @@ fun SettingsSwitchItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .toggleable(
+                value = checked,
+                role = Role.Switch,
+                onValueChange = onCheckedChange
+            )
             .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -487,10 +589,16 @@ fun SettingsSwitchItem(
                 }
             }
         }
+        Spacer(modifier = Modifier.width(12.dp))
         Switch(
             checked = checked,
-            onCheckedChange = onCheckedChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = ErumiPrimary)
+            onCheckedChange = null,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = ErumiBackground,
+                checkedTrackColor = ErumiPrimary,
+                uncheckedThumbColor = ErumiSecondaryText,
+                uncheckedTrackColor = ErumiBorder
+            )
         )
     }
 }

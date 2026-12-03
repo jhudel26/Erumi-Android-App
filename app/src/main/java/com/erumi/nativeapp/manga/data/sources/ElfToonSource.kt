@@ -11,6 +11,9 @@ import com.erumi.nativeapp.manga.domain.models.MangaResult
 import com.erumi.nativeapp.manga.domain.models.MangaSortOption
 import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
@@ -113,7 +116,7 @@ class ElfToonSource(
                 .filter { it.isNotEmpty() }
                 .distinct()
 
-            val chapters = parseChapters(doc, absolute)
+            val chapters = fetchAllChapters(doc, absolute)
 
             val manga = Manga(
                 id = mangaIdFromUrl(absolute),
@@ -143,7 +146,7 @@ class ElfToonSource(
         runCatching {
             val absolute = absolutize(mangaUrl)
             val doc = fetchDocument(absolute)
-            parseChapters(doc, absolute)
+            fetchAllChapters(doc, absolute)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
             onFailure = { MangaResult.Error(it.message ?: "Failed to load Elf Toon chapters", it) }
@@ -233,13 +236,84 @@ class ElfToonSource(
         )
     }
 
-    private fun parseChapters(doc: Document, mangaUrl: String): List<MangaChapter> {
+    private suspend fun fetchAllChapters(firstDoc: Document, mangaUrl: String): List<MangaChapter> {
+        val accumulated = LinkedHashMap<String, MangaChapter>()
+        parseChapters(firstDoc, mangaUrl).forEach { accumulated.putIfAbsent(it.url, it) }
+
+        val visitedPages = mutableSetOf(1)
+        var targetMaxPage = extractMaxChapterPage(firstDoc).coerceAtMost(MAX_CHAPTER_PAGES)
+        var nextToFetch = 2
+
+        while (nextToFetch <= targetMaxPage && visitedPages.size < MAX_CHAPTER_PAGES) {
+            val upper = minOf(targetMaxPage, nextToFetch + 3)
+            val batch = (nextToFetch..upper).filter { it !in visitedPages }
+            if (batch.isEmpty()) break
+            visitedPages.addAll(batch)
+
+            val docs = coroutineScope {
+                batch.map { pageNum ->
+                    async {
+                        runCatching {
+                            fetchDocument(buildChapterPageUrl(mangaUrl, pageNum))
+                        }.getOrNull()
+                    }
+                }.awaitAll()
+            }
+
+            docs.filterNotNull().forEach { pageDoc ->
+                parseChapters(pageDoc, mangaUrl).forEach {
+                    accumulated.putIfAbsent(it.url, it)
+                }
+                val discovered = extractMaxChapterPage(pageDoc).coerceAtMost(MAX_CHAPTER_PAGES)
+                if (discovered > targetMaxPage) {
+                    targetMaxPage = discovered
+                }
+            }
+            nextToFetch = upper + 1
+        }
+
+        return accumulated.values
+            .sortedByDescending { it.number ?: Float.MIN_VALUE }
+    }
+
+    internal fun extractMaxChapterPage(doc: Document): Int {
+        return doc.select("nav[data-chapter-pagination] a[href], a[rel=next][href*='page=']")
+            .mapNotNull { parsePageQueryParam(it.attr("href")) }
+            .maxOrNull() ?: 1
+    }
+
+    private fun parsePageQueryParam(href: String): Int? {
+        val match = Regex("""[?&]page=(\d+)""").find(href) ?: return null
+        return match.groupValues.getOrNull(1)?.toIntOrNull()?.takeIf { it > 0 }
+    }
+
+    private fun buildChapterPageUrl(mangaUrl: String, page: Int): String {
+        val cleanBase = mangaUrl.substringBefore('?')
+        return cleanBase.toHttpUrl().newBuilder()
+            .addQueryParameter("page", page.toString())
+            .build()
+            .toString()
+    }
+
+    internal fun parseChapters(doc: Document, mangaUrl: String): List<MangaChapter> {
         val mangaId = mangaIdFromUrl(mangaUrl)
+        val seriesSlug = mangaUrl.substringAfter("/series/comic/", "")
+            .substringBefore('/')
+            .substringBefore('?')
         return doc.select("a[href*=/series/comic/][href*=/chapter/]").mapNotNull { anchor ->
             val rawHref = anchor.attr("href").ifBlank { anchor.attr("abs:href") }
             val cleanHref = absolutize(rawHref.substringBefore('?'))
+            if (seriesSlug.isNotBlank() &&
+                !cleanHref.contains("/series/comic/$seriesSlug/chapter/", ignoreCase = true)
+            ) {
+                return@mapNotNull null
+            }
             val rawName = anchor.text().trim()
             if (rawName.equals("Start Reading", ignoreCase = true) || rawName.isBlank()) {
+                return@mapNotNull null
+            }
+            val chapterRow = anchor.closest("[data-chapter-row], [data-card-set-item]")
+            if (chapterRow != null && isLockedChapterRow(chapterRow)) {
                 return@mapNotNull null
             }
 
@@ -261,6 +335,20 @@ class ElfToonSource(
             )
         }.distinctBy { it.url }
             .sortedByDescending { it.number ?: Float.MIN_VALUE }
+    }
+
+    private fun isLockedChapterRow(row: Element): Boolean {
+        if (row.selectFirst("svg.lucide-lock, [class*=lucide-lock], [class*=text-coin]") != null) {
+            return true
+        }
+        val srOnlyText = row.select("span.sr-only").text()
+        if (srOnlyText.contains("Locked", ignoreCase = true) ||
+            srOnlyText.contains("Coin", ignoreCase = true) ||
+            srOnlyText.contains("Paid", ignoreCase = true)
+        ) {
+            return true
+        }
+        return false
     }
 
     private fun buildBrowseUrl(
@@ -373,6 +461,7 @@ class ElfToonSource(
     companion object {
         const val ID = "elftoon"
         const val BASE_URL = "https://elftoon.net"
+        private const val MAX_CHAPTER_PAGES = 50
 
         val GENRES = listOf(
             "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Harem",

@@ -132,21 +132,23 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
 
         return try {
             val text = client.newCall(request).execute().use { response ->
-                response.body?.string()
+                if (!response.isSuccessful) null else response.body?.string()
             } ?: return emptyList()
 
-            val root = gson.fromJson(text, JsonObject::class.java)
-            val edges = root.getAsJsonObject("data")
-                ?.getAsJsonObject("shows")
-                ?.getAsJsonArray("edges") ?: return emptyList()
+            val root = runCatching { gson.fromJson(text, JsonObject::class.java) }.getOrNull() ?: return emptyList()
+            val edges = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("shows")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("edges")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
 
             val list = mutableListOf<Anime>()
             for (elem in edges) {
+                if (!elem.isJsonObject) continue
                 val edge = elem.asJsonObject
+                val idRaw = edge.get("_id")?.takeIf { !it.isJsonNull }?.asString ?: continue
                 val title = edge.get("englishName")?.takeIf { !it.isJsonNull }?.asString
                     ?: edge.get("name")?.takeIf { !it.isJsonNull }?.asString ?: continue
 
-                val avail = edge.getAsJsonObject("availableEpisodes")
+                val avail = edge.get("availableEpisodes")?.takeIf { it.isJsonObject }?.asJsonObject
                 val subCount = avail?.get("sub")?.takeIf { !it.isJsonNull }?.asInt ?: 0
                 val dubCount = avail?.get("dub")?.takeIf { !it.isJsonNull }?.asInt ?: 0
                 val rawCount = avail?.get("raw")?.takeIf { !it.isJsonNull }?.asInt ?: 0
@@ -164,11 +166,13 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
                 val banner = edge.get("banner")?.takeIf { !it.isJsonNull }?.asString
 
                 val genreList = mutableListOf<String>()
-                edge.getAsJsonArray("genres")?.forEach { genreList.add(it.asString) }
+                edge.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { g ->
+                    if (!g.isJsonNull && g.isJsonPrimitive) genreList.add(g.asString)
+                }
 
                 list.add(
                     Anime(
-                        id = "allanime-${edge.get("_id")?.asString}",
+                        id = "allanime-$idRaw",
                         title = title,
                         englishName = edge.get("englishName")?.takeIf { !it.isJsonNull }?.asString,
                         romajiName = edge.get("name")?.takeIf { !it.isJsonNull }?.asString,
@@ -183,6 +187,8 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
                 )
             }
             list
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             emptyList()
         }

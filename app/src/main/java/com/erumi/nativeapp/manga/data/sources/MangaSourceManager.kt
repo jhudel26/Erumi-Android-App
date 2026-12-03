@@ -1,6 +1,7 @@
 package com.erumi.nativeapp.manga.data.sources
 
 import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import java.util.Locale
 
 class MangaSourceManager(
@@ -61,17 +62,20 @@ class MangaSourceManager(
     fun isRegistered(sourceId: String): Boolean = sources.containsKey(sourceId)
 
     fun findSourceForUrl(url: String): MangaSource? {
-        val lower = url.lowercase(Locale.US)
+        val host = url.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+            ?: url.lowercase(Locale.US).removePrefix("https://").removePrefix("http://").substringBefore('/')
         return sources.values.firstOrNull { source ->
-            val base = source.info.baseUrl.lowercase(Locale.US)
-                .removePrefix("https://").removePrefix("http://").trimEnd('/')
-            lower.contains(base) ||
-                (source.info.id == ManganatoSource.ID && ("manganato" in lower || "manganelo" in lower || "natomanga" in lower || "manganami" in lower || "nelomanga" in lower)) ||
-                (source.info.id == AsuraScansSource.ID && ("asurascans" in lower || "asuracomic" in lower || "asura" in lower)) ||
-                (source.info.id == FlameComicsSource.ID && ("flamecomics" in lower || "flamescans" in lower)) ||
-                (source.info.id == ManhuaScanSource.ID && ("manhuascan" in lower || "manhuaus" in lower)) ||
-                (source.info.id == ManhuaPlusSource.ID && ("manhuaplus" in lower)) ||
-                (source.info.id == ElfToonSource.ID && ("elftoon" in lower))
+            val baseHost = source.info.baseUrl.toHttpUrlOrNull()?.host?.lowercase(Locale.US)
+                ?: source.info.baseUrl.lowercase(Locale.US).removePrefix("https://").removePrefix("http://").trimEnd('/')
+            host == baseHost || host.endsWith(".$baseHost") || when (source.info.id) {
+                ManganatoSource.ID -> "manganato" in host || "manganelo" in host || "natomanga" in host || "manganami" in host || "nelomanga" in host
+                AsuraScansSource.ID -> "asurascans" in host || "asuracomic" in host || "asura" in host
+                FlameComicsSource.ID -> "flamecomics" in host || "flamescans" in host
+                ManhuaScanSource.ID -> "manhuascan" in host || "manhuaus" in host
+                ManhuaPlusSource.ID -> "manhuaplus" in host
+                ElfToonSource.ID -> "elftoon" in host
+                else -> false
+            }
         }
     }
 

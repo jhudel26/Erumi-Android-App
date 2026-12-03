@@ -1,48 +1,78 @@
 ﻿package com.erumi.nativeapp.ui.theme
 
 import android.app.Activity
-import androidx.compose.foundation.isSystemInDarkTheme
+import android.content.Context
+import android.content.ContextWrapper
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
-import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import com.erumi.nativeapp.core.common.Constants
 
-private val DarkColorScheme = darkColorScheme(
-    primary = ErumiPrimary,
-    secondary = ErumiSecondary,
-    background = ErumiBackground,
-    surface = ErumiSurface,
-    surfaceVariant = ErumiElevatedSurface,
-    onPrimary = ErumiBackground,
-    onSecondary = ErumiBackground,
-    onBackground = ErumiPrimaryText,
-    onSurface = ErumiPrimaryText,
-    error = ErumiError
+private fun buildColorScheme(palette: ErumiColorPalette): ColorScheme = darkColorScheme(
+    primary = palette.primary,
+    onPrimary = palette.background,
+    primaryContainer = palette.primaryDark,
+    onPrimaryContainer = palette.primaryText,
+    secondary = palette.secondary,
+    onSecondary = palette.background,
+    secondaryContainer = palette.cardBg,
+    onSecondaryContainer = palette.primaryText,
+    tertiary = palette.gold,
+    onTertiary = palette.background,
+    background = palette.background,
+    onBackground = palette.primaryText,
+    surface = palette.surface,
+    onSurface = palette.primaryText,
+    surfaceVariant = palette.elevatedSurface,
+    onSurfaceVariant = palette.secondaryText,
+    outline = palette.border,
+    outlineVariant = palette.hairline,
+    error = palette.error,
+    onError = palette.primaryText
 )
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun ErumiTheme(
-    appTheme: String = "Dark Cinema",
+    appTheme: String = Constants.DEFAULT_APP_THEME,
     content: @Composable () -> Unit
 ) {
-    val colorScheme = DarkColorScheme
+    val palette = if (appTheme.equals(Constants.THEME_OLED_BLACK, ignoreCase = true)) {
+        OledBlackPalette
+    } else {
+        DarkCinemaPalette
+    }
+
+    if (ErumiColorsHolder.current != palette) {
+        ErumiColorsHolder.current = palette
+    }
+
+    val colorScheme = buildColorScheme(palette)
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
-            val window = (view.context as Activity).window
-            window.statusBarColor = ErumiBackground.toArgb()
-            window.navigationBarColor = ErumiBackground.toArgb()
-            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = false
-            WindowCompat.getInsetsController(window, view).isAppearanceLightNavigationBars = false
+            val activity = view.context.findActivity() ?: return@SideEffect
+            val insetsController = WindowCompat.getInsetsController(activity.window, view)
+            insetsController.isAppearanceLightStatusBars = false
+            insetsController.isAppearanceLightNavigationBars = false
         }
     }
 
-    MaterialTheme(
-        colorScheme = colorScheme,
-        typography = Typography,
-        content = content
-    )
+    CompositionLocalProvider(LocalErumiColors provides palette) {
+        MaterialTheme(
+            colorScheme = colorScheme,
+            typography = Typography,
+            content = content
+        )
+    }
 }

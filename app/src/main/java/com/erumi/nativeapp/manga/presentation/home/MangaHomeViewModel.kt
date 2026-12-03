@@ -11,6 +11,10 @@ import com.erumi.nativeapp.manga.domain.models.Manga
 import com.erumi.nativeapp.manga.domain.models.MangaLibraryItem
 import com.erumi.nativeapp.manga.domain.models.MangaReadingProgress
 import com.erumi.nativeapp.manga.domain.models.MangaResult
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -37,6 +41,8 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
     private val repo = ErumiApplication.container(application).mangaRepository
     private val _uiState = MutableStateFlow(MangaHomeUiState())
     val uiState: StateFlow<MangaHomeUiState> = _uiState.asStateFlow()
+    private var refreshJob: Job? = null
+    private var readNowJob: Job? = null
 
     init {
         observeLocal()
@@ -77,11 +83,19 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
             return
         }
 
-        viewModelScope.launch {
+        refreshJob?.cancel()
+        refreshJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, error = null, isOffline = false) }
-            val popular = repo.getPopular(1)
-            val latest = repo.getLatest(1)
-            val newest = repo.browse(1, com.erumi.nativeapp.manga.domain.models.MangaSortOption.RECENTLY_ADDED)
+            val (popular, latest, newest) = try {
+                coroutineScope {
+                    val p = async { repo.getPopular(1) }
+                    val l = async { repo.getLatest(1) }
+                    val n = async { repo.browse(1, com.erumi.nativeapp.manga.domain.models.MangaSortOption.RECENTLY_ADDED) }
+                    Triple(p.await(), l.await(), n.await())
+                }
+            } catch (e: CancellationException) {
+                throw e
+            }
 
             val popularItems = (popular as? MangaResult.Success)?.data?.items.orEmpty()
             val latestItems = (latest as? MangaResult.Success)?.data?.items.orEmpty()
@@ -107,20 +121,89 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
                 spotlight = spotlight.shuffled()
             }
 
+            val trendingSlice = popularItems.take(12)
+            val trendingIds = trendingSlice.map { it.id }.toSet()
+            val remainingPopular = popularItems.filterNot { it.id in trendingIds }
+            val popularSection = if (remainingPopular.size >= 6) remainingPopular else popularItems
+            val recommendedPool = (popularItems.drop(6) + newItems.drop(4))
+                .distinctBy { it.id }
+                .filterNot { it.id in trendingIds.take(4).toSet() }
+                .take(12)
+
             _uiState.update {
                 it.copy(
                     spotlightManga = spotlight,
-                    trending = popularItems.take(18),
-                    popular = popularItems,
+                    trending = trendingSlice,
+                    popular = popularSection,
                     recentlyUpdated = latestItems,
                     latestChapters = latestItems.filter { m -> !m.latestChapter.isNullOrBlank() },
-                    recommended = popularItems.drop(6).take(12),
+                    recommended = recommendedPool,
                     newReleases = newItems,
                     isLoading = false,
                     isOffline = false,
                     error = null,
                     isFirstLoad = false
                 )
+            }
+        }
+    }
+
+    fun openReadNow(
+        manga: Manga,
+        onOpenReader: (
+            mangaUrl: String,
+            chapterUrl: String,
+            mangaId: String,
+            title: String,
+            cover: String?,
+            chapterId: String,
+            chapterName: String,
+            chapterNumber: Float?
+        ) -> Unit,
+        onFallbackDetails: (Manga) -> Unit
+    ) {
+        val existingProgress = _uiState.value.continueReading.firstOrNull {
+            it.mangaId == manga.id || it.mangaId == manga.url
+        }
+        if (existingProgress != null) {
+            onOpenReader(
+                existingProgress.mangaId,
+                existingProgress.chapterUrl,
+                existingProgress.mangaId,
+                existingProgress.mangaTitle,
+                existingProgress.coverUrl,
+                existingProgress.chapterId,
+                existingProgress.chapterName,
+                existingProgress.chapterNumber
+            )
+            return
+        }
+
+        readNowJob?.cancel()
+        readNowJob = viewModelScope.launch {
+            val result = try {
+                repo.getChapters(manga.url, manga.id)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            val chapters = (result as? MangaResult.Success)?.data.orEmpty()
+            val firstChapter = chapters.minByOrNull { it.number ?: Float.MAX_VALUE }
+                ?: chapters.lastOrNull()
+            if (firstChapter != null) {
+                onOpenReader(
+                    manga.url,
+                    firstChapter.url,
+                    manga.id,
+                    manga.title,
+                    manga.coverUrl,
+                    firstChapter.id,
+                    firstChapter.name,
+                    firstChapter.number
+                )
+            } else {
+                onFallbackDetails(manga)
             }
         }
     }

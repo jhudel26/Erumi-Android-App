@@ -17,6 +17,8 @@ import okhttp3.Request
 import org.jsoup.Jsoup
 import org.jsoup.nodes.Document
 import org.jsoup.nodes.Element
+import java.net.URI
+import java.net.URLEncoder
 import java.util.Locale
 
 /**
@@ -47,7 +49,8 @@ class ManhuaScanSource(
     override suspend fun search(query: String, page: Int): MangaResult<MangaPagedResult> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getPopular(page)
-        val url = "$BASE_URL/search?q=$trimmed&page=$page"
+        val encoded = URLEncoder.encode(trimmed, "UTF-8")
+        val url = "$BASE_URL/search?q=$encoded&page=$page"
         return fetchMangaList(url)
     }
 
@@ -173,14 +176,7 @@ class ManhuaScanSource(
         if (result.isSuccess && result.getOrNull()?.items?.isNotEmpty() == true) {
             MangaResult.Success(result.getOrThrow())
         } else {
-            fallback.getPopular(1).let { fb ->
-                if (fb is MangaResult.Success) {
-                    val remapped = fb.data.items.map { it.copy(id = it.id.replace(ManhuaPlusSource.ID, ID), sourceId = ID) }
-                    MangaResult.Success(MangaPagedResult(remapped, fb.data.hasNextPage))
-                } else {
-                    MangaResult.Error(result.exceptionOrNull()?.message ?: "Failed to connect to ManhuaScan", result.exceptionOrNull())
-                }
-            }
+            MangaResult.Error(result.exceptionOrNull()?.message ?: "Failed to connect to ManhuaScan", result.exceptionOrNull())
         }
     }
 
@@ -259,12 +255,14 @@ class ManhuaScanSource(
     }
 
     private fun mangaIdFromUrl(url: String): String {
-        val path = url.substringAfter(BASE_URL).trim('/')
+        val path = runCatching { URI(url).path?.trim('/') }.getOrNull()
+            ?: url.substringAfter(BASE_URL).trim('/')
         return "$ID:${path.replace('/', '-')}"
     }
 
     private fun chapterIdFromUrl(url: String): String {
-        val path = url.substringAfter(BASE_URL).trim('/')
+        val path = runCatching { URI(url).path?.trim('/') }.getOrNull()
+            ?: url.substringAfter(BASE_URL).trim('/')
         return "$ID:$path"
     }
 

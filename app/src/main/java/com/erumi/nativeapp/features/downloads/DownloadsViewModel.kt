@@ -27,7 +27,8 @@ data class AnimeDownloadGroup(
 
 data class DownloadsUiState(
     val animeGroups: List<AnimeDownloadGroup> = emptyList(),
-    val rawDownloads: List<DownloadItem> = emptyList()
+    val rawDownloads: List<DownloadItem> = emptyList(),
+    val isLoading: Boolean = true
 )
 
 class DownloadsViewModel(application: Application) : AndroidViewModel(application) {
@@ -40,9 +41,10 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
         viewModelScope.launch {
             libraryRepo.downloadsFlow.collect { items ->
                 val grouped = items
-                    .groupBy { it.animeTitle.trim() }
-                    .map { (title, epList) ->
+                    .groupBy { it.animeTitle.trim().lowercase() }
+                    .map { (_, epList) ->
                         val sortedEps = epList.sortedBy { it.episodeNumber }
+                        val displayTitle = sortedEps.first().animeTitle.trim()
                         val poster = sortedEps.firstOrNull { !it.poster.isNullOrBlank() }?.poster
                         val animeId = sortedEps.first().animeId
                         val completed = sortedEps.count { it.status == DownloadStatus.COMPLETED }
@@ -63,7 +65,7 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
                         AnimeDownloadGroup(
                             animeId = animeId,
-                            animeTitle = title,
+                            animeTitle = displayTitle,
                             poster = poster,
                             episodes = sortedEps,
                             completedCount = completed,
@@ -78,7 +80,8 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 _uiState.update {
                     it.copy(
                         animeGroups = grouped,
-                        rawDownloads = items
+                        rawDownloads = items,
+                        isLoading = false
                     )
                 }
             }
@@ -120,6 +123,22 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     fun resumeAllDownloads() {
         viewModelScope.launch {
             libraryRepo.resumeAllDownloads()
+        }
+    }
+
+    fun pauseGroup(group: AnimeDownloadGroup) {
+        viewModelScope.launch {
+            group.episodes
+                .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING }
+                .forEach { libraryRepo.pauseDownload(it.id) }
+        }
+    }
+
+    fun resumeGroup(group: AnimeDownloadGroup) {
+        viewModelScope.launch {
+            group.episodes
+                .filter { it.status == DownloadStatus.PAUSED }
+                .forEach { libraryRepo.resumeDownload(it.id) }
         }
     }
 }

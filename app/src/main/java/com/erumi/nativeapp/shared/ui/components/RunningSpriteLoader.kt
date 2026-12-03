@@ -1,17 +1,20 @@
 package com.erumi.nativeapp.shared.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameMillis
@@ -19,8 +22,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
@@ -28,10 +31,13 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.erumi.nativeapp.R
+import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
-private val RUN_SPRITE_FRAMES = intArrayOf(
+private val RUN_SPRITE_FRAMES = listOf(
     R.drawable.run_01,
     R.drawable.run_02,
     R.drawable.run_03,
@@ -58,11 +64,9 @@ private val RUN_SPRITE_FRAMES = intArrayOf(
     R.drawable.run_24
 )
 
-/**
- * Vsync-locked animated sprite loader cycling through `run_01`..`run_24` frames.
- * Preloads all frames into memory and draws on a [Canvas] to avoid per-frame
- * recomposition and decode stutter.
- */
+@Volatile
+private var cachedSpriteFrames: List<ImageBitmap>? = null
+
 @Composable
 fun RunningSpriteLoader(
     modifier: Modifier = Modifier,
@@ -71,15 +75,30 @@ fun RunningSpriteLoader(
     label: String? = null
 ) {
     val resources = LocalContext.current.resources
-    val bitmaps = remember(resources) {
-        RUN_SPRITE_FRAMES.map { resId ->
-            ImageBitmap.imageResource(resources, resId)
+    var bitmaps by remember(resources) {
+        mutableStateOf(cachedSpriteFrames.orEmpty())
+    }
+
+    LaunchedEffect(resources) {
+        if (bitmaps.isEmpty()) {
+            val loaded = withContext(Dispatchers.Default) {
+                RUN_SPRITE_FRAMES.mapNotNull { resId ->
+                    runCatching {
+                        BitmapFactory.decodeResource(resources, resId)?.asImageBitmap()
+                    }.getOrNull()
+                }
+            }
+            if (loaded.isNotEmpty()) {
+                cachedSpriteFrames = loaded
+                bitmaps = loaded
+            }
         }
     }
 
     var frameIndex by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(bitmaps, frameDelayMs) {
+        if (bitmaps.isEmpty()) return@LaunchedEffect
         val startTime = withFrameMillis { it }
         val duration = frameDelayMs.coerceAtLeast(16L)
         while (true) {
@@ -95,26 +114,33 @@ fun RunningSpriteLoader(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Canvas(
-            modifier = Modifier
-                .size(size)
-                .semantics { contentDescription = label ?: "Loading" }
-        ) {
-            val frame = bitmaps[frameIndex]
-            val srcW = frame.width.toFloat()
-            val srcH = frame.height.toFloat()
-            if (srcW > 0f && srcH > 0f) {
-                val scale = minOf(this.size.width / srcW, this.size.height / srcH)
-                val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
-                val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
-                val offsetX = ((this.size.width - dstW) / 2f).roundToInt()
-                val offsetY = ((this.size.height - dstH) / 2f).roundToInt()
-                drawImage(
-                    image = frame,
-                    dstOffset = IntOffset(offsetX, offsetY),
-                    dstSize = IntSize(dstW, dstH),
-                    filterQuality = FilterQuality.High
-                )
+        if (bitmaps.isEmpty()) {
+            CircularProgressIndicator(
+                color = ErumiPrimary,
+                modifier = Modifier.size((size * 0.45f).coerceAtLeast(28.dp))
+            )
+        } else {
+            Canvas(
+                modifier = Modifier
+                    .size(size)
+                    .semantics { contentDescription = label ?: "Loading" }
+            ) {
+                val frame = bitmaps[frameIndex.coerceIn(0, bitmaps.lastIndex)]
+                val srcW = frame.width.toFloat()
+                val srcH = frame.height.toFloat()
+                if (srcW > 0f && srcH > 0f) {
+                    val scale = minOf(this.size.width / srcW, this.size.height / srcH)
+                    val dstW = (srcW * scale).roundToInt().coerceAtLeast(1)
+                    val dstH = (srcH * scale).roundToInt().coerceAtLeast(1)
+                    val offsetX = ((this.size.width - dstW) / 2f).roundToInt()
+                    val offsetY = ((this.size.height - dstH) / 2f).roundToInt()
+                    drawImage(
+                        image = frame,
+                        dstOffset = IntOffset(offsetX, offsetY),
+                        dstSize = IntSize(dstW, dstH),
+                        filterQuality = FilterQuality.High
+                    )
+                }
             }
         }
         if (!label.isNullOrBlank()) {

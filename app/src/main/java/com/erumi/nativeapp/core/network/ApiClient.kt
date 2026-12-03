@@ -7,6 +7,14 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 object ApiClient {
+    internal fun safeOrigin(referer: String): String? = runCatching {
+        val u = URI(referer)
+        val scheme = u.scheme?.takeIf { it.isNotBlank() } ?: return null
+        val host = u.host?.takeIf { it.isNotBlank() } ?: return null
+        val portPart = if (u.port > 0) ":${u.port}" else ""
+        "$scheme://$host$portPart"
+    }.getOrNull()
+
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(30, TimeUnit.SECONDS)
@@ -33,16 +41,11 @@ object ApiClient {
                 val reqBuilder = original.newBuilder()
                     .header("User-Agent", Constants.USER_AGENT)
 
-                if (resolvedRef != null) {
-                    val origin = try {
-                        val u = URI(resolvedRef)
-                        "${u.scheme}://${u.host}"
-                    } catch (e: Exception) {
-                        "https://megacloud.tv"
+                if (!resolvedRef.isNullOrBlank()) {
+                    reqBuilder.header("Referer", resolvedRef)
+                    safeOrigin(resolvedRef)?.let { origin ->
+                        reqBuilder.header("Origin", origin)
                     }
-                    reqBuilder
-                        .header("Referer", resolvedRef)
-                        .header("Origin", origin)
 
                     if (mangaReferer == null) {
                         reqBuilder
@@ -55,12 +58,15 @@ object ApiClient {
                 var response = chain.proceed(reqBuilder.build())
                 var retryCount = 0
 
-                // E3: Exponential backoff retry interceptor for 429 Too Many Requests & 503 Service Unavailable
                 while ((response.code == 429 || response.code == 503) && retryCount < 2) {
                     retryCount++
-                    val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: retryCount.toLong()
+                    val retryAfterSec = response.header("Retry-After")?.toLongOrNull()
                     response.close()
-                    val backoffMs = if (retryAfterSec > 60) 2000L else (retryAfterSec * 1000L).coerceAtLeast(1000L)
+                    val backoffMs = if (retryAfterSec != null) {
+                        (retryAfterSec.coerceIn(1L, 5L)) * 1000L
+                    } else {
+                        (1000L shl (retryCount - 1)) // 1s, 2s exponential backoff
+                    }
                     try {
                         Thread.sleep(backoffMs)
                     } catch (e: InterruptedException) {

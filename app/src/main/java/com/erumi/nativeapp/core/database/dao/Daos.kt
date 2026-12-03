@@ -90,6 +90,12 @@ interface DownloadDao {
     @Query("SELECT * FROM downloads WHERE animeId = :animeId LIMIT 1")
     suspend fun getDownloadByAnimeId(animeId: String): DownloadEntity?
 
+    @Query("SELECT * FROM downloads WHERE status IN (:statuses) ORDER BY createdAt DESC")
+    suspend fun getDownloadsByStatus(statuses: List<com.erumi.nativeapp.domain.model.DownloadStatus>): List<DownloadEntity>
+
+    @Query("SELECT COUNT(*) FROM downloads WHERE status IN (:statuses)")
+    suspend fun countDownloadsByStatus(statuses: List<com.erumi.nativeapp.domain.model.DownloadStatus>): Int
+
     @Query("DELETE FROM downloads WHERE id = :id")
     suspend fun deleteDownload(id: String)
 

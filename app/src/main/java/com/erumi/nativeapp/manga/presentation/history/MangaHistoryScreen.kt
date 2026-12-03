@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -22,6 +24,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -47,14 +51,15 @@ import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.manga.domain.models.MangaHistoryEntry
 import com.erumi.nativeapp.manga.presentation.components.MangaCoverImage
 import com.erumi.nativeapp.shared.ui.components.MediaEmptyState
-import com.erumi.nativeapp.ui.theme.BgSurface
-import com.erumi.nativeapp.ui.theme.BorderSubtle
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiBorder
+import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiError
+import com.erumi.nativeapp.ui.theme.ErumiMuted
+import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
-import com.erumi.nativeapp.ui.theme.TextDim
-import com.erumi.nativeapp.ui.theme.TextPrimary
+import com.erumi.nativeapp.ui.theme.ErumiSurface
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -84,6 +89,7 @@ fun MangaHistoryScreen(
             .fillMaxSize()
             .background(ErumiBackground)
             .statusBarsPadding()
+            .navigationBarsPadding()
     ) {
         Row(
             modifier = Modifier
@@ -96,7 +102,7 @@ fun MangaHistoryScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                         contentDescription = "Back",
-                        tint = TextPrimary
+                        tint = ErumiPrimaryText
                     )
                 }
                 Spacer(Modifier.width(4.dp))
@@ -104,7 +110,7 @@ fun MangaHistoryScreen(
             Text(
                 text = "Reading History",
                 style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
-                color = TextPrimary,
+                color = ErumiPrimaryText,
                 modifier = Modifier.weight(1f)
             )
             if (items.isNotEmpty()) {
@@ -121,20 +127,27 @@ fun MangaHistoryScreen(
         if (items.isEmpty()) {
             MediaEmptyState(
                 message = "No reading history yet",
-                subtitle = "Manga you read will appear here so you can easily pick up where you left off"
+                subtitle = "Manga you read will appear here so you can easily pick up where you left off",
+                icon = Icons.Default.History
             )
         } else {
             LazyColumn(
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 items(items, key = { it.mangaId }) { entry ->
+                    val subtitleText = if (entry.chapterId != null) {
+                        val chapterLabel = entry.chapterName ?: "Chapter"
+                        "$chapterLabel \u2022 Page ${entry.pageIndex + 1}"
+                    } else {
+                        "Opened details"
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(BgSurface)
-                            .border(1.dp, BorderSubtle, RoundedCornerShape(12.dp))
+                            .background(ErumiSurface)
+                            .border(1.dp, ErumiBorder, RoundedCornerShape(12.dp))
                             .clickable { onOpenManga(entry) }
                             .padding(12.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -150,24 +163,33 @@ fun MangaHistoryScreen(
                                 text = entry.title,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     fontWeight = FontWeight.SemiBold,
-                                    color = TextPrimary
+                                    color = ErumiPrimaryText
                                 ),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = entry.chapterName ?: "No chapter",
+                                text = subtitleText,
                                 style = MaterialTheme.typography.labelSmall.copy(color = ErumiSecondaryText),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(entry.openedAt)),
-                                style = MaterialTheme.typography.labelSmall.copy(color = TextDim)
+                                style = MaterialTheme.typography.labelSmall.copy(color = ErumiMuted)
                             )
                         }
-                        IconButton(onClick = { entryToDelete = entry }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Remove", tint = TextDim)
+                        IconButton(
+                            onClick = { entryToDelete = entry },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.Delete, contentDescription = "Remove", tint = ErumiSecondaryText)
+                        }
+                        IconButton(
+                            onClick = { onOpenManga(entry) },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Default.PlayArrow, contentDescription = "Open", tint = ErumiPrimary)
                         }
                     }
                 }
@@ -178,8 +200,9 @@ fun MangaHistoryScreen(
     if (showConfirmClear) {
         AlertDialog(
             onDismissRequest = { showConfirmClear = false },
+            containerColor = ErumiElevatedSurface,
             title = { Text(text = "Clear Reading History", color = ErumiPrimaryText) },
-            text = { Text(text = "Are you sure you want to clear your entire reading history?", color = ErumiSecondaryText) },
+            text = { Text(text = "Are you sure you want to remove all reading history entries?", color = ErumiSecondaryText) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -201,6 +224,7 @@ fun MangaHistoryScreen(
     entryToDelete?.let { entry ->
         AlertDialog(
             onDismissRequest = { entryToDelete = null },
+            containerColor = ErumiElevatedSurface,
             title = { Text(text = "Remove from History", color = ErumiPrimaryText) },
             text = { Text(text = "Remove '${entry.title}' from your reading history?", color = ErumiSecondaryText) },
             confirmButton = {

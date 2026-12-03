@@ -183,32 +183,32 @@ fun ShimmerPosterCard(
         ) {
             Box(
                 modifier = Modifier
-                    .align(Alignment.TopEnd)
+                    .align(Alignment.TopStart)
                     .padding(6.dp)
-                    .width(36.dp)
-                    .height(16.dp)
+                    .width(40.dp)
+                    .height(17.dp)
                     .clip(RoundedCornerShape(6.dp))
                     .background(ErumiElevatedSurface.copy(alpha = 0.85f))
             )
             Box(
                 modifier = Modifier
-                    .align(Alignment.BottomStart)
+                    .align(Alignment.BottomEnd)
                     .padding(6.dp)
-                    .width(44.dp)
-                    .height(16.dp)
-                    .clip(RoundedCornerShape(6.dp))
+                    .width(50.dp)
+                    .height(17.dp)
+                    .clip(RoundedCornerShape(5.dp))
                     .background(ErumiElevatedSurface.copy(alpha = 0.85f))
             )
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
         ShimmerBox(
-            modifier = Modifier.fillMaxWidth(0.85f).height(14.dp),
+            modifier = Modifier.fillMaxWidth(0.88f).height(14.dp),
             shape = RoundedCornerShape(4.dp),
             brush = brush
         )
         Spacer(Modifier.height(4.dp))
         ShimmerBox(
-            modifier = Modifier.fillMaxWidth(0.52f).height(12.dp),
+            modifier = Modifier.fillMaxWidth(0.45f).height(11.dp),
             shape = RoundedCornerShape(4.dp),
             brush = brush
         )
@@ -258,16 +258,15 @@ fun ShimmerHome(
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        verticalArrangement = Arrangement.spacedBy(18.dp),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 80.dp)
+        verticalArrangement = Arrangement.spacedBy(20.dp),
+        contentPadding = PaddingValues(bottom = 104.dp)
     ) {
-        // 1. Hero Banner Placeholder
+        // 1. Edge-to-Edge Hero Banner Placeholder
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(260.dp)
-                    .clip(RoundedCornerShape(16.dp))
+                    .height(396.dp)
                     .background(brush)
             ) {
                 Box(
@@ -277,7 +276,7 @@ fun ShimmerHome(
                             Brush.verticalGradient(
                                 listOf(
                                     Color.Transparent,
-                                    ErumiCardBg.copy(alpha = 0.85f),
+                                    ErumiCardBg.copy(alpha = 0.82f),
                                     ErumiBackground
                                 )
                             )
@@ -289,16 +288,16 @@ fun ShimmerHome(
                         .padding(16.dp)
                 ) {
                     ShimmerBox(
-                        modifier = Modifier.fillMaxWidth(0.6f).height(22.dp),
-                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.65f).height(24.dp),
+                        shape = RoundedCornerShape(6.dp),
                         brush = brush
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        repeat(3) {
+                        repeat(2) {
                             ShimmerBox(
-                                modifier = Modifier.width(55.dp).height(20.dp),
-                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.width(88.dp).height(34.dp),
+                                shape = RoundedCornerShape(8.dp),
                                 brush = brush
                             )
                         }
@@ -371,7 +370,7 @@ fun ShimmerDetails(
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 80.dp),
+        contentPadding = PaddingValues(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         // 1. Header Banner
@@ -538,9 +537,9 @@ fun ShimmerDetails(
 
 @Composable
 fun ShimmerGrid(
-    columns: GridCells = GridCells.Fixed(2),
-    itemCount: Int = 6,
-    contentPadding: PaddingValues = PaddingValues(16.dp),
+    columns: GridCells = GridCells.Adaptive(minSize = 112.dp),
+    itemCount: Int = 12,
+    contentPadding: PaddingValues = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
     modifier: Modifier = Modifier,
     brush: Brush
 ) {
@@ -548,7 +547,8 @@ fun ShimmerGrid(
         columns = columns,
         contentPadding = contentPadding,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+        userScrollEnabled = false,
         modifier = modifier.fillMaxSize()
     ) {
         items(itemCount) {
@@ -561,7 +561,7 @@ fun ShimmerGrid(
 fun ShimmerSearch(
     columns: GridCells = GridCells.Fixed(3),
     itemCount: Int = 9,
-    contentPadding: PaddingValues = PaddingValues(bottom = 80.dp),
+    contentPadding: PaddingValues = PaddingValues(bottom = 24.dp),
     modifier: Modifier = Modifier,
     brush: Brush
 ) {

@@ -83,22 +83,7 @@ class UpdateChecker(
         manifest: UpdateManifest,
         installedVersionCode: Long,
         installedVersionName: String
-    ): UpdateCheckResult {
-        val isUnsupported = installedVersionCode < manifest.minimumSupportedVersion.toLong()
-        val isNewerAvailable = manifest.versionCode.toLong() > installedVersionCode
-
-        return if (isNewerAvailable || isUnsupported) {
-            UpdateCheckResult.UpdateAvailable(
-                manifest = manifest,
-                isMandatory = manifest.mandatory || isUnsupported,
-                isUnsupportedVersion = isUnsupported,
-                installedVersionCode = installedVersionCode,
-                installedVersionName = installedVersionName
-            )
-        } else {
-            UpdateCheckResult.UpToDate(installedVersionCode)
-        }
-    }
+    ): UpdateCheckResult = Companion.evaluateManifest(manifest, installedVersionCode, installedVersionName)
 
     fun getInstalledVersion(): Pair<Long, String> {
         val pm = context.packageManager
@@ -117,12 +102,46 @@ class UpdateChecker(
     }
 
     companion object {
+        internal fun evaluateManifest(
+            manifest: UpdateManifest,
+            installedVersionCode: Long,
+            installedVersionName: String
+        ): UpdateCheckResult {
+            val isUnsupported = installedVersionCode < manifest.minimumSupportedVersion.toLong()
+            val isNewerAvailable = manifest.versionCode.toLong() > installedVersionCode
+
+            return if (isNewerAvailable || isUnsupported) {
+                UpdateCheckResult.UpdateAvailable(
+                    manifest = manifest,
+                    isMandatory = manifest.mandatory || isUnsupported,
+                    isUnsupportedVersion = isUnsupported,
+                    installedVersionCode = installedVersionCode,
+                    installedVersionName = installedVersionName
+                )
+            } else {
+                UpdateCheckResult.UpToDate(installedVersionCode)
+            }
+        }
+
         val defaultClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 .connectTimeout(UpdateConfig.CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
                 .readTimeout(UpdateConfig.READ_TIMEOUT_SEC, TimeUnit.SECONDS)
                 .followRedirects(true)
-                .followSslRedirects(true)
+                .followSslRedirects(false)
+                .addNetworkInterceptor { chain ->
+                    val req = chain.request()
+                    val url = req.url
+                    if (!url.isHttps) {
+                        throw IOException("Insecure update URL rejected: ${url.scheme}")
+                    }
+                    val allowed = UpdateConfig.allowedHosts
+                    val host = url.host.lowercase()
+                    if (allowed.isEmpty() || host !in allowed) {
+                        throw IOException("Untrusted update redirect host rejected: $host")
+                    }
+                    chain.proceed(req)
+                }
                 .build()
         }
     }

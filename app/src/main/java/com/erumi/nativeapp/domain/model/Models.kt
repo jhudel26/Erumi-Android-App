@@ -1,5 +1,8 @@
 package com.erumi.nativeapp.domain.model
 
+import com.erumi.nativeapp.core.common.Constants
+import com.google.gson.annotations.SerializedName
+
 data class Anime(
     val id: String,
     val title: String,
@@ -42,12 +45,12 @@ data class Episode(
 }
 
 data class SubtitleTrack(
-    val label: String,
-    val url: String,
-    val language: String = "en",
-    val groupIndex: Int = -1,
-    val trackIndex: Int = -1,
-    val isSelected: Boolean = false
+    @SerializedName("label") val label: String,
+    @SerializedName("url") val url: String,
+    @SerializedName("language") val language: String = "en",
+    @SerializedName("groupIndex") val groupIndex: Int = -1,
+    @SerializedName("trackIndex") val trackIndex: Int = -1,
+    @SerializedName("isSelected") val isSelected: Boolean = false
 ) {
     // Unique identifier for selection: URL for external, groupIndex_trackIndex for embedded
     val id: String
@@ -122,5 +125,5 @@ data class UserSettings(
     val skipIntro: Boolean = true,
     val skipIntroSeconds: Int = 85,
     val wifiOnlyDownloads: Boolean = false,
-    val appTheme: String = "Dark"
+    val appTheme: String = Constants.DEFAULT_APP_THEME
 )

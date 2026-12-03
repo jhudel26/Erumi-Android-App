@@ -13,44 +13,30 @@ class ErumiDataSourceFactory(
     private val customHeaders: Map<String, String> = emptyMap()
 ) : DataSource.Factory {
 
-    /**
-     * Build a per-factory OkHttpClient that injects Referer/Origin/Sec-Fetch headers
-     * on EVERY request (manifest + every HLS segment).
-     *
-     * We cannot rely on setDefaultRequestProperties() alone because Media3's
-     * SegmentDownloader fires individual DataSpec requests per segment and those
-     * DataSpec-level headers are NOT forwarded as OkHttp request headers that
-     * ApiClient's interceptor can see. This per-instance interceptor solves that.
-     */
     private val client = ApiClient.okHttpClient.newBuilder()
         .addInterceptor { chain ->
             val original = chain.request()
             val url = original.url.toString()
+            val existingRef = original.header("Referer")
 
-            // Resolve referer: explicit > registry > default-by-host
             val ref = when {
                 !customReferer.isNullOrBlank() -> customReferer
-                else -> StreamRefererRegistry.getReferer(url)
-                    ?: defaultRefererFor(url)
-            }
-
-            val origin = try {
-                val u = URI(ref)
-                "${u.scheme}://${u.host}"
-            } catch (e: Exception) {
-                "https://megacloud.tv"
+                !existingRef.isNullOrBlank() -> existingRef
+                else -> StreamRefererRegistry.getReferer(url) ?: defaultRefererFor(url)
             }
 
             val reqBuilder = original.newBuilder()
                 .header("User-Agent", Constants.USER_AGENT)
                 .header("Referer", ref)
-                .header("Origin", origin)
                 .header("Sec-Fetch-Dest", "empty")
                 .header("Sec-Fetch-Mode", "cors")
                 .header("Sec-Fetch-Site", "cross-site")
                 .header("Accept", "*/*")
 
-            // Apply any extra custom headers (e.g. API keys, auth tokens)
+            ApiClient.safeOrigin(ref)?.let { origin ->
+                reqBuilder.header("Origin", origin)
+            }
+
             customHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
 
             chain.proceed(reqBuilder.build())
@@ -86,7 +72,7 @@ class ErumiDataSourceFactory(
                     "krussdomi" in host -> "https://krussdomi.com/"
                     else -> StreamRefererRegistry.getReferer(url) ?: "https://megacloud.tv/"
                 }
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 StreamRefererRegistry.getReferer(url) ?: "https://megacloud.tv/"
             }
         }

@@ -108,7 +108,7 @@ fun ErumiSplashScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Anime Streaming",
+                "Anime & Manhua",
                 color = ErumiPrimary,
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,

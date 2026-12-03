@@ -7,7 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import coil.Coil
 import coil.annotation.ExperimentalCoilApi
-import com.erumi.nativeapp.core.datastore.UserPreferencesDataStore
+import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.core.download.DownloadHelper
 import com.erumi.nativeapp.core.download.ErumiDownloadUtil
 import com.erumi.nativeapp.domain.model.UserSettings
@@ -26,21 +26,25 @@ data class SettingsUiState(
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val preferencesDataStore = UserPreferencesDataStore(application)
+    private val preferencesDataStore = ErumiApplication.container(application).userPreferencesDataStore
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
+    private var lastWifiOnly: Boolean? = null
 
     init {
         viewModelScope.launch {
             preferencesDataStore.userSettingsFlow.collect { s ->
                 _uiState.update { it.copy(settings = s) }
-                ErumiDownloadUtil.updateRequirements(getApplication(), s.wifiOnlyDownloads)
+                if (lastWifiOnly != s.wifiOnlyDownloads) {
+                    lastWifiOnly = s.wifiOnlyDownloads
+                    ErumiDownloadUtil.updateRequirements(getApplication(), s.wifiOnlyDownloads)
+                }
             }
         }
         checkBatteryOptimization()
     }
 
-    private fun checkBatteryOptimization() {
+    fun checkBatteryOptimization() {
         val isIgnoring = DownloadHelper.isIgnoringBatteryOptimizations(getApplication())
         _uiState.update { it.copy(isIgnoringBatteryOptimizations = isIgnoring) }
     }
@@ -69,10 +73,23 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         viewModelScope.launch { preferencesDataStore.updateSkipIntro(skip) }
     }
 
+    fun setSkipIntroSeconds(seconds: Int) {
+        viewModelScope.launch { preferencesDataStore.updateSkipIntroSeconds(seconds) }
+    }
+
+    fun setDefaultSubtitleLang(lang: String) {
+        viewModelScope.launch { preferencesDataStore.updateDefaultSubtitleLang(lang) }
+    }
+
     fun setWifiOnlyDownloads(wifiOnly: Boolean) {
         viewModelScope.launch {
             preferencesDataStore.updateWifiOnlyDownloads(wifiOnly)
-            ErumiDownloadUtil.updateRequirements(getApplication(), wifiOnly)
+        }
+    }
+
+    fun setAppTheme(theme: String) {
+        viewModelScope.launch {
+            preferencesDataStore.updateAppTheme(theme)
         }
     }
 

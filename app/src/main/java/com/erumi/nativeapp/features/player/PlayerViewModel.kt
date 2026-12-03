@@ -22,12 +22,17 @@ import com.erumi.nativeapp.domain.model.Episode
 import com.erumi.nativeapp.domain.model.StreamSource
 import com.erumi.nativeapp.domain.model.SubtitleTrack
 import com.erumi.nativeapp.domain.model.UserSettings
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -35,7 +40,8 @@ import kotlinx.coroutines.launch
 data class PlayerUiState(
     val animeTitle: String,
     val currentEpisodeNumber: Int,
-    val totalEpisodes: Int = 0, // B10: default 0, updated when episode list loads
+    val totalEpisodes: Int = 0,
+    val episodes: List<Episode> = emptyList(),
     val currentStream: StreamSource? = null,
     val availableSubtitles: List<SubtitleTrack> = emptyList(),
     val selectedSubtitleLang: String = "en",
@@ -44,9 +50,7 @@ data class PlayerUiState(
     val playbackSpeed: Float = 1.0f,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = true,
-    val currentPositionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val isControlsVisible: Boolean = false,
     val error: String? = null,
     val showSkipIntro: Boolean = false,
     val downloadStatus: DownloadStatus? = null,
@@ -79,18 +83,23 @@ class PlayerViewModel(
             currentEpisodeNumber = initialEpisodeNumber
         )
     )
-
-    // Stored separately so resumeTimeMs comparison is never affected by state updates
-    private val initialEpisodeNumberForResume: Int = initialEpisodeNumber
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+
+    // Isolated 5Hz position flow so PlayerScreen root does not recompose 5x/sec
+    private val _playbackPositionMs = MutableStateFlow(resumeTimeMs.coerceAtLeast(0L))
+    val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
+
+    private val initialEpisodeNumberForResume: Int = initialEpisodeNumber
 
     var exoPlayer: ExoPlayer? = null
         private set
 
     private var progressTrackerJob: Job? = null
+    private var streamLoadJob: Job? = null
     private var allEpisodes: List<Episode> = emptyList()
-    private var lastSavedPositionMs: Long = 0L // P4: throttle progress saves to every 5 s
-    private var hasSkippedIntroForEpisode: Boolean = false // E10: suppress skip intro prompt once skipped
+    private var lastSavedPositionMs: Long = 0L
+    private var hasSkippedIntroForEpisode: Boolean = false
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     init {
         initPlayer()
@@ -109,17 +118,12 @@ class PlayerViewModel(
                         selectedSubtitleLang = userSettings.defaultSubtitleLang
                     )
                 }
-                // If default subtitle is not "off", we'll select the matching subtitle after it's loaded
-                if (userSettings.defaultSubtitleLang != "off") {
-                    // The selection will happen in loadEpisodesAndStream after subtitles are available
-                    // The default language preference is stored in userSettings.defaultSubtitleLang
-                    // and will be applied when embedded subtitles are detected via onTracksChanged
-                }
-            } catch (e: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
                 // Keep default
             }
 
-            // Ensure we have a poster for watch progress & downloads
             if (animePoster.isNullOrBlank()) {
                 val cached = libraryRepo.getPosterForAnime(resolvedAnimeId, animeTitle)
                 if (!cached.isNullOrBlank()) {
@@ -131,6 +135,8 @@ class PlayerViewModel(
                         if (!poster.isNullOrBlank()) {
                             animePoster = poster
                         }
+                    } catch (e: CancellationException) {
+                        throw e
                     } catch (_: Exception) {
                         // Offline fallback
                     }
@@ -144,10 +150,10 @@ class PlayerViewModel(
     private fun observeDownloads() {
         viewModelScope.launch {
             libraryRepo.downloadsFlow.collect { list ->
+                val curEp = _uiState.value.currentEpisodeNumber
                 val cur = list.firstOrNull {
-                    (it.id == "${resolvedAnimeId}_${_uiState.value.currentEpisodeNumber}" ||
-                            (it.animeTitle.equals(animeTitle, ignoreCase = true) &&
-                                    it.episodeNumber == _uiState.value.currentEpisodeNumber))
+                    it.id == "${resolvedAnimeId}_$curEp" ||
+                        (it.animeTitle.equals(animeTitle, ignoreCase = true) && it.episodeNumber == curEp)
                 }
                 _uiState.update { it.copy(downloadStatus = cur?.status) }
             }
@@ -168,13 +174,15 @@ class PlayerViewModel(
             .setSeekBackIncrementMs(10_000)
             .build()
 
-        // Enable text tracks by default and prefer English
-        // Important: Set these before loading any media
+        val initialDisableText = userSettings.defaultSubtitleLang.equals("off", ignoreCase = true)
         player.trackSelectionParameters = player.trackSelectionParameters
             .buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-            .setPreferredTextLanguage("en")
-            // Do not set ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND (audio description) for subtitles
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, initialDisableText)
+            .apply {
+                if (!initialDisableText) {
+                    setPreferredTextLanguage(userSettings.defaultSubtitleLang)
+                }
+            }
             .setPreferredVideoMimeTypes(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1)
             .build()
 
@@ -194,6 +202,7 @@ class PlayerViewModel(
                     }
                     Player.STATE_ENDED -> {
                         _uiState.update { it.copy(isPlaying = false) }
+                        persistProgressNow()
                         handleAutoNext()
                     }
                     Player.STATE_IDLE -> {
@@ -204,9 +213,14 @@ class PlayerViewModel(
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _uiState.update { it.copy(isPlaying = isPlaying) }
+                if (!isPlaying) {
+                    persistProgressNow()
+                }
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
+                val cur = _uiState.value
+                animeRepo.invalidateStreamCache(animeTitle, cur.currentEpisodeNumber, cur.selectedAudio)
                 _uiState.update {
                     it.copy(
                         isBuffering = false,
@@ -240,61 +254,42 @@ class PlayerViewModel(
                 }
                 if (extracted.isNotEmpty()) {
                     _uiState.update { current ->
-                        // Merge external subtitles with embedded ones
-                        // Keep external subtitles (from stream.subtitles) and add embedded ones
                         val externalSubs = current.availableSubtitles.filter { it.url.isNotBlank() }
-                        val embeddedSubs = extracted.map { ext ->
-                            val match = current.availableSubtitles.firstOrNull {
-                                it.id == ext.id
-                            }
-                            if (match != null) {
-                                ext.copy(label = match.label)
-                            } else {
-                                ext
+                        val embeddedSubs = extracted.filter { emb ->
+                            externalSubs.none { ext ->
+                                ext.id == emb.id ||
+                                    (ext.label.equals(emb.label, ignoreCase = true) &&
+                                        ext.language.equals(emb.language, ignoreCase = true))
                             }
                         }
-                        // Combine: external first, then embedded (avoiding duplicates by ID)
-                        val merged = externalSubs + embeddedSubs.filter { emb ->
-                            !externalSubs.any { ext -> ext.id == emb.id }
-                        }
-                        // Update selection state to match current player state
-                        val updatedMerged = merged.map { sub ->
-                            if (sub.url.isNotBlank()) {
-                                // External subtitle: check if ID matches selected
-                                sub.copy(isSelected = sub.id == current.selectedSubtitleId)
-                            } else {
-                                // Embedded subtitle: keep the isSelected from extraction
-                                sub
-                            }
-                        }
-                        // If no subtitle is selected and we have subtitles, select the first one
-                        val active = updatedMerged.firstOrNull { it.isSelected }
-                        val finalSelectedId = if (active != null) {
-                            active.id
-                        } else if (current.selectedSubtitleId != "off") {
-                            // Try to find a subtitle matching the selected ID
-                            val match = updatedMerged.firstOrNull { it.id == current.selectedSubtitleId }
-                            if (match != null) {
-                                match.id
-                            } else {
-                                // Select the first available subtitle
-                                updatedMerged.firstOrNull()?.id ?: current.selectedSubtitleId
-                            }
+                        val merged = externalSubs + embeddedSubs
+
+                        if (current.selectedSubtitleId == "off") {
+                            current.copy(
+                                availableSubtitles = merged.map { it.copy(isSelected = false) },
+                                selectedSubtitleId = "off"
+                            )
                         } else {
-                            current.selectedSubtitleId
-                        }
-                        // If we found a match but it wasn't marked as selected, update the merged list
-                        val finalMerged = if (active == null && finalSelectedId != "off") {
-                            updatedMerged.map { sub ->
+                            val updatedMerged = merged.map { sub ->
+                                if (sub.url.isNotBlank()) {
+                                    sub.copy(isSelected = sub.id == current.selectedSubtitleId)
+                                } else {
+                                    sub
+                                }
+                            }
+                            val active = updatedMerged.firstOrNull { it.isSelected }
+                            val finalSelectedId = active?.id
+                                ?: updatedMerged.firstOrNull { it.id == current.selectedSubtitleId }?.id
+                                ?: updatedMerged.firstOrNull()?.id
+                                ?: "off"
+                            val finalMerged = updatedMerged.map { sub ->
                                 sub.copy(isSelected = sub.id == finalSelectedId)
                             }
-                        } else {
-                            updatedMerged
+                            current.copy(
+                                availableSubtitles = finalMerged,
+                                selectedSubtitleId = finalSelectedId
+                            )
                         }
-                        current.copy(
-                            availableSubtitles = finalMerged,
-                            selectedSubtitleId = finalSelectedId
-                        )
                     }
                 }
             }
@@ -304,37 +299,83 @@ class PlayerViewModel(
         startProgressTracker()
     }
 
-    private fun loadEpisodesAndStream(episodeNumber: Int) {
+    private fun loadEpisodesAndStream(
+        episodeNumber: Int,
+        preservePositionMs: Long? = null
+    ) {
         hasSkippedIntroForEpisode = false
-        viewModelScope.launch {
-            _uiState.update { it.copy(isBuffering = true, error = null, currentEpisodeNumber = episodeNumber) }
+        streamLoadJob?.cancel()
+        val startPos = preservePositionMs
+            ?: if (episodeNumber == initialEpisodeNumberForResume) resumeTimeMs else 0L
+        _playbackPositionMs.value = startPos.coerceAtLeast(0L)
+        lastSavedPositionMs = 0L
 
-            // 1. Fetch episodes count (with offline tolerance)
+        streamLoadJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isBuffering = true,
+                    error = null,
+                    currentEpisodeNumber = episodeNumber,
+                    durationMs = 0L,
+                    showSkipIntro = false,
+                    showAutoPlayCountdown = false
+                )
+            }
+
             if (allEpisodes.isEmpty()) {
+                val downloadedEps = runCatching {
+                    libraryRepo.downloadsFlow.firstOrNull()
+                        ?.filter {
+                            it.animeId == resolvedAnimeId ||
+                                it.animeTitle.equals(animeTitle, ignoreCase = true)
+                        }
+                        ?.map { Episode(episodeNumber = it.episodeNumber, title = "Episode ${it.episodeNumber}") }
+                        ?.sortedBy { it.episodeNumber }
+                        .orEmpty()
+                }.getOrDefault(emptyList())
+
                 try {
-                    allEpisodes = animeRepo.getEpisodes(animeTitle)
-                    if (allEpisodes.isNotEmpty()) {
-                        _uiState.update { it.copy(totalEpisodes = allEpisodes.size) }
-                    }
+                    val fetched = animeRepo.getEpisodes(animeTitle)
+                    allEpisodes = if (fetched.isNotEmpty()) fetched else downloadedEps
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
-                    _uiState.update { it.copy(totalEpisodes = it.totalEpisodes.coerceAtLeast(episodeNumber)) }
+                    allEpisodes = downloadedEps
+                }
+
+                val maxEp = maxOf(
+                    allEpisodes.maxOfOrNull { it.episodeNumber } ?: 0,
+                    downloadedEps.maxOfOrNull { it.episodeNumber } ?: 0,
+                    episodeNumber
+                )
+                val episodeList = if (allEpisodes.isNotEmpty()) {
+                    allEpisodes
+                } else {
+                    (1..maxEp).map { Episode(episodeNumber = it, title = "Episode $it") }
+                }
+                _uiState.update {
+                    it.copy(
+                        totalEpisodes = maxOf(allEpisodes.size, maxEp),
+                        episodes = episodeList
+                    )
                 }
             }
 
-            // 2. Read audio preference
             val audioPref = _uiState.value.selectedAudio
 
-            // 3. Resolve stream (Offline-first check: if downloaded, play directly from cache!)
             val downloaded = libraryRepo.getDownloadByEpisode(animeTitle, episodeNumber)
                 ?: (animeId?.let { libraryRepo.getDownloadById("${it}_$episodeNumber") })
                 ?: libraryRepo.getDownloadById("${resolvedAnimeId}_$episodeNumber")
+
             val stream = if (downloaded != null && downloaded.status == DownloadStatus.COMPLETED && downloaded.streamUrl.isNotBlank()) {
                 val subs = if (downloaded.subtitles.isNotEmpty()) {
                     downloaded.subtitles
                 } else {
                     try {
                         animeRepo.resolveStream(animeTitle, episodeNumber, audioPref)?.subtitles ?: emptyList()
-                    } catch (e: Exception) {
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
                         emptyList()
                     }
                 }
@@ -350,10 +391,13 @@ class PlayerViewModel(
             } else {
                 try {
                     animeRepo.resolveStream(animeTitle, episodeNumber, audioPref)
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (_: Exception) {
                     null
                 }
             }
+
             if (stream == null) {
                 _uiState.update {
                     it.copy(
@@ -377,7 +421,6 @@ class PlayerViewModel(
                 }
                 current.copy(
                     currentStream = stream,
-                    // Reset subtitle list to what the new stream provides - onTracksChanged will append embedded ones
                     availableSubtitles = stream.subtitles.map { sub ->
                         sub.copy(isSelected = sub.id == resolvedSelectedId)
                     },
@@ -386,60 +429,57 @@ class PlayerViewModel(
                 )
             }
 
-            // 4. Play in ExoPlayer
-            // Only apply resumeTimeMs for the original episode that was opened, not for episode switches
-            playStream(stream, if (episodeNumber == initialEpisodeNumberForResume) resumeTimeMs else 0L)
+            playStream(stream, startPos)
+        }
+    }
+
+    private fun buildSubtitleConfigs(
+        subtitles: List<SubtitleTrack>,
+        selectedId: String
+    ): List<MediaItem.SubtitleConfiguration> {
+        if (selectedId == "off") return emptyList()
+        return subtitles.mapNotNull { sub ->
+            if (sub.url.isBlank()) return@mapNotNull null
+            val mimeType = when {
+                sub.url.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                sub.url.endsWith(".ttml", ignoreCase = true) || sub.url.endsWith(".xml", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
+                else -> MimeTypes.TEXT_VTT
+            }
+            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                .setMimeType(mimeType)
+                .setLanguage(sub.language)
+                .setLabel(sub.label)
+                .setSelectionFlags(if (sub.id == selectedId) C.SELECTION_FLAG_DEFAULT else 0)
+                .build()
         }
     }
 
     private fun playStream(stream: StreamSource, startPosMs: Long) {
         val player = ensurePlayerInitialized()
-        val referer: String = if (!stream.referer.isNullOrBlank()) stream.referer else ErumiDataSourceFactory.defaultRefererFor(stream.url)
+        val referer = stream.referer.ifBlank { ErumiDataSourceFactory.defaultRefererFor(stream.url) }
         val dataSourceFactory = ErumiDownloadUtil.buildReadOnlyCacheDataSource(getApplication(), referer)
 
-        // Build base MediaItem with URI
-        val mediaItemBuilder = MediaItem.Builder()
-            .setUri(Uri.parse(stream.url))
+        val selectedId = _uiState.value.selectedSubtitleId
+        val disableText = selectedId == "off"
+        player.trackSelectionParameters = player.trackSelectionParameters
+            .buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableText)
+            .build()
 
-        // Attach external subtitle configurations to the MediaItem
-        // This is the recommended approach for external subtitles
-        if (stream.subtitles.isNotEmpty() && _uiState.value.selectedSubtitleId != "off") {
-            val selectedId = _uiState.value.selectedSubtitleId
-            val subtitleConfigs = stream.subtitles.mapNotNull { sub ->
-                if (sub.url.isBlank()) return@mapNotNull null
-                val mimeType = when {
-                    sub.url.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
-                    sub.url.endsWith(".ttml", ignoreCase = true) || sub.url.endsWith(".xml", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
-                    else -> MimeTypes.TEXT_VTT
-                }
-                // Only mark ONE subtitle as default - the one matching selectedId
-                val isDefault = sub.id == selectedId
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(mimeType)
-                    .setLanguage(sub.language)
-                    .setLabel(sub.label)
-                    .setSelectionFlags(if (isDefault) C.SELECTION_FLAG_DEFAULT else 0)
-                    .build()
-            }
-            if (subtitleConfigs.isNotEmpty()) {
-                mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
-            }
+        val mediaItemBuilder = MediaItem.Builder().setUri(Uri.parse(stream.url))
+        val subtitleConfigs = buildSubtitleConfigs(stream.subtitles, selectedId)
+        if (subtitleConfigs.isNotEmpty()) {
+            mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
         }
 
-        val mediaItem = mediaItemBuilder.build()
-
-        // Use DefaultMediaSourceFactory for better subtitle support
-        // It automatically handles both HLS and regular streams with subtitles
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
-            .createMediaSource(mediaItem)
+            .createMediaSource(mediaItemBuilder.build())
 
         player.setMediaSource(mediaSource)
         player.prepare()
-
         if (startPosMs > 0) {
             player.seekTo(startPosMs)
         }
-
         player.playWhenReady = true
     }
 
@@ -451,17 +491,15 @@ class PlayerViewModel(
                 if (player != null && player.playbackState == Player.STATE_READY) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(0L)
-                    val showIntro = userSettings.skipIntro && !hasSkippedIntroForEpisode && (pos in 5_000..90_000)
+                    _playbackPositionMs.value = pos
 
-                    _uiState.update {
-                        it.copy(
-                            currentPositionMs = pos,
-                            durationMs = dur,
-                            showSkipIntro = showIntro
-                        )
+                    val skipEndMs = (userSettings.skipIntroSeconds * 1000L).coerceIn(10_000L, 180_000L) + 5_000L
+                    val showIntro = userSettings.skipIntro && !hasSkippedIntroForEpisode && (pos in 5_000..skipEndMs)
+
+                    if (_uiState.value.showSkipIntro != showIntro || _uiState.value.durationMs != dur) {
+                        _uiState.update { it.copy(showSkipIntro = showIntro, durationMs = dur) }
                     }
 
-                    // Save watch progress: throttle to every 5 s to reduce Room I/O (P4)
                     if (pos > 5_000 && dur > 0 && kotlin.math.abs(pos - lastSavedPositionMs) >= 5_000L) {
                         lastSavedPositionMs = pos
                         libraryRepo.saveWatchProgress(
@@ -475,6 +513,26 @@ class PlayerViewModel(
                     }
                 }
                 delay(200)
+            }
+        }
+    }
+
+    private fun persistProgressNow() {
+        val player = exoPlayer ?: return
+        val pos = player.currentPosition.coerceAtLeast(0L)
+        val dur = player.duration.coerceAtLeast(0L)
+        val ep = _uiState.value.currentEpisodeNumber
+        if (pos > 5_000 && dur > 0) {
+            lastSavedPositionMs = pos
+            saveScope.launch {
+                libraryRepo.saveWatchProgress(
+                    animeId = resolvedAnimeId,
+                    animeTitle = animeTitle,
+                    poster = animePoster,
+                    episodeNumber = ep,
+                    positionMs = pos,
+                    durationMs = dur
+                )
             }
         }
     }
@@ -496,7 +554,7 @@ class PlayerViewModel(
         val player = exoPlayer ?: return
         val dur = player.duration.takeIf { it > 0 } ?: Long.MAX_VALUE
         val target = positionMs.coerceIn(0L, dur)
-        _uiState.update { it.copy(currentPositionMs = target) }
+        _playbackPositionMs.value = target
         player.seekTo(target)
     }
 
@@ -517,37 +575,41 @@ class PlayerViewModel(
 
     fun toggleAudio() {
         val nextAudio = if (_uiState.value.selectedAudio == "sub") "dub" else "sub"
+        val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
         _uiState.update { it.copy(selectedAudio = nextAudio) }
-        loadEpisodesAndStream(_uiState.value.currentEpisodeNumber)
+        loadEpisodesAndStream(_uiState.value.currentEpisodeNumber, preservePositionMs = currentPos)
     }
 
     fun selectSubtitle(sub: SubtitleTrack) {
         val player = exoPlayer ?: return
 
         if (sub.language == "off" || (sub.groupIndex == -1 && sub.label.equals("Off", ignoreCase = true))) {
-            // Disable all text tracks
-            val builder = player.trackSelectionParameters.buildUpon()
+            player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                 .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-            player.trackSelectionParameters = builder.build()
+                .build()
             _uiState.update {
                 it.copy(
                     selectedSubtitleLang = "off",
                     selectedSubtitleId = "off",
-                    availableSubtitles = it.availableSubtitles.map { it.copy(isSelected = false) }
+                    availableSubtitles = it.availableSubtitles.map { track -> track.copy(isSelected = false) }
                 )
             }
         } else {
-            // For external subtitles, we need to reload the media with the selected subtitle marked as default
             val currentStream = _uiState.value.currentStream
             if (currentStream != null && sub.url.isNotBlank()) {
-                // Reload the stream with only the selected subtitle as default
                 val currentPosition = player.currentPosition
-                viewModelScope.launch {
-                    playStreamWithSelectedSubtitle(currentStream, sub, currentPosition)
+                _uiState.update {
+                    it.copy(
+                        selectedSubtitleLang = sub.language,
+                        selectedSubtitleId = sub.id,
+                        availableSubtitles = it.availableSubtitles.map { track ->
+                            track.copy(isSelected = track.id == sub.id)
+                        }
+                    )
                 }
+                playStream(currentStream, currentPosition)
             } else {
-                // For embedded subtitles, use track selection parameters
                 val builder = player.trackSelectionParameters.buildUpon()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT)
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
@@ -561,71 +623,16 @@ class PlayerViewModel(
                     builder.setPreferredTextLanguage(sub.language)
                 }
                 player.trackSelectionParameters = builder.build()
-            }
-            _uiState.update {
-                it.copy(
-                    selectedSubtitleLang = sub.language,
-                    selectedSubtitleId = sub.id,
-                    availableSubtitles = it.availableSubtitles.map { track ->
-                        track.copy(isSelected = track.id == sub.id)
-                    }
-                )
-            }
-        }
-    }
-
-    private fun playStreamWithSelectedSubtitle(stream: StreamSource, selectedSub: SubtitleTrack, startPosMs: Long) {
-        val player = ensurePlayerInitialized()
-        val referer: String = if (!stream.referer.isNullOrBlank()) stream.referer else ErumiDataSourceFactory.defaultRefererFor(stream.url)
-        val dataSourceFactory = ErumiDownloadUtil.buildReadOnlyCacheDataSource(getApplication(), referer)
-
-        // Build base MediaItem with URI
-        val mediaItemBuilder = MediaItem.Builder()
-            .setUri(Uri.parse(stream.url))
-
-        // Attach only the selected subtitle as default
-        val selectedSubs = stream.subtitles.filter { it.id == selectedSub.id }
-        if (selectedSubs.isNotEmpty()) {
-            val subtitleConfigs = selectedSubs.mapNotNull { sub ->
-                if (sub.url.isBlank()) return@mapNotNull null
-                val mimeType = when {
-                    sub.url.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
-                    sub.url.endsWith(".ttml", ignoreCase = true) || sub.url.endsWith(".xml", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
-                    else -> MimeTypes.TEXT_VTT
+                _uiState.update {
+                    it.copy(
+                        selectedSubtitleLang = sub.language,
+                        selectedSubtitleId = sub.id,
+                        availableSubtitles = it.availableSubtitles.map { track ->
+                            track.copy(isSelected = track.id == sub.id)
+                        }
+                    )
                 }
-                MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
-                    .setMimeType(mimeType)
-                    .setLanguage(sub.language)
-                    .setLabel(sub.label)
-                    .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
-                    .build()
             }
-            if (subtitleConfigs.isNotEmpty()) {
-                mediaItemBuilder.setSubtitleConfigurations(subtitleConfigs)
-            }
-        }
-
-        val mediaItem = mediaItemBuilder.build()
-        val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
-            .createMediaSource(mediaItem)
-
-        player.setMediaSource(mediaSource)
-        player.prepare()
-        player.playWhenReady = true
-
-        if (startPosMs > 0) {
-            player.seekTo(startPosMs)
-        }
-
-        // Update UI state to reflect the selection
-        _uiState.update {
-            it.copy(
-                selectedSubtitleLang = selectedSub.language,
-                selectedSubtitleId = selectedSub.id,
-                availableSubtitles = it.availableSubtitles.map { track ->
-                    track.copy(isSelected = track.id == selectedSub.id)
-                }
-            )
         }
     }
 
@@ -641,17 +648,27 @@ class PlayerViewModel(
     fun skipIntro() {
         val player = exoPlayer ?: return
         hasSkippedIntroForEpisode = true
+        _uiState.update { it.copy(showSkipIntro = false) }
         val skipDurationMs = (userSettings.skipIntroSeconds * 1000L).coerceIn(10_000L, 180_000L)
-        player.seekTo(player.currentPosition + skipDurationMs)
+        seekTo(player.currentPosition + skipDurationMs)
+    }
+
+    fun playEpisode(episodeNumber: Int) {
+        if (episodeNumber == _uiState.value.currentEpisodeNumber) return
+        persistProgressNow()
+        ensurePlayerInitialized()
+        loadEpisodesAndStream(episodeNumber.coerceAtLeast(1))
     }
 
     fun playNextEpisode() {
+        persistProgressNow()
         ensurePlayerInitialized()
         val nextEp = _uiState.value.currentEpisodeNumber + 1
         loadEpisodesAndStream(nextEp)
     }
 
     fun playPrevEpisode() {
+        persistProgressNow()
         ensurePlayerInitialized()
         val prevEp = (_uiState.value.currentEpisodeNumber - 1).coerceAtLeast(1)
         loadEpisodesAndStream(prevEp)
@@ -670,11 +687,15 @@ class PlayerViewModel(
     }
 
     fun retryPlayback() {
+        val cur = _uiState.value
+        animeRepo.invalidateStreamCache(animeTitle, cur.currentEpisodeNumber, cur.selectedAudio)
         ensurePlayerInitialized()
-        loadEpisodesAndStream(_uiState.value.currentEpisodeNumber)
+        loadEpisodesAndStream(cur.currentEpisodeNumber)
     }
 
     fun releasePlayer() {
+        persistProgressNow()
+        streamLoadJob?.cancel()
         progressTrackerJob?.cancel()
         progressTrackerJob = null
         exoPlayer?.release()
@@ -687,6 +708,13 @@ class PlayerViewModel(
     }
 
     fun downloadCurrentEpisode() {
+        val status = _uiState.value.downloadStatus
+        if (status == DownloadStatus.COMPLETED ||
+            status == DownloadStatus.DOWNLOADING ||
+            status == DownloadStatus.PENDING
+        ) {
+            return
+        }
         val stream = _uiState.value.currentStream ?: return
         val epNum = _uiState.value.currentEpisodeNumber
         viewModelScope.launch {

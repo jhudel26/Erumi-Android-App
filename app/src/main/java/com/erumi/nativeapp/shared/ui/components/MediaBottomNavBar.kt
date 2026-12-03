@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -43,7 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.erumi.nativeapp.shared.navigation.BaseScreen
-import com.erumi.nativeapp.ui.theme.ErumiBorder
+import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
+import com.erumi.nativeapp.shared.ui.tour.tourHighlight
+import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
 import com.erumi.nativeapp.ui.theme.ErumiSurface
@@ -54,7 +58,8 @@ fun MediaBottomNavBar(
     currentRoute: String?,
     onNavigate: (BaseScreen) -> Unit,
     modifier: Modifier = Modifier,
-    visible: Boolean = true
+    visible: Boolean = true,
+    downloadsBadgeCount: Int = 0
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -72,17 +77,22 @@ fun MediaBottomNavBar(
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = ErumiSurface.copy(alpha = 0.94f),
-                shadowElevation = 16.dp,
+                color = ErumiSurface.copy(alpha = 0.92f),
+                shadowElevation = 20.dp,
                 tonalElevation = 8.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, ErumiBorder.copy(alpha = 0.85f), RoundedCornerShape(28.dp))
+                    .tourHighlight(TourTargetKey.HOME_SWITCH)
+                    .border(
+                        width = 0.75.dp,
+                        color = Color.White.copy(alpha = 0.09f),
+                        shape = RoundedCornerShape(28.dp)
+                    )
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                        .padding(horizontal = 6.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -105,6 +115,8 @@ fun MediaBottomNavBar(
                             label = "navPillColor"
                         )
 
+                        val showDownloadsBadge = (screen.route == "downloads" || screen.route == "watchlist") && downloadsBadgeCount > 0
+
                         Column(
                             modifier = Modifier
                                 .weight(1f)
@@ -120,22 +132,42 @@ fun MediaBottomNavBar(
                                         onNavigate(screen)
                                     }
                                 )
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                                .padding(vertical = 7.dp, horizontal = 4.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            screen.icon?.let { icon ->
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = screen.title,
-                                    tint = contentColor,
-                                    modifier = Modifier
-                                        .size(22.dp)
-                                        .graphicsLayer {
-                                            scaleX = iconScale
-                                            scaleY = iconScale
-                                        }
-                                )
+                            Box(contentAlignment = Alignment.TopEnd) {
+                                screen.icon?.let { icon ->
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = screen.title,
+                                        tint = contentColor,
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .graphicsLayer {
+                                                scaleX = iconScale
+                                                scaleY = iconScale
+                                            }
+                                    )
+                                }
+                                if (showDownloadsBadge) {
+                                    Box(
+                                        modifier = Modifier
+                                            .offset(x = 7.dp, y = (-3).dp)
+                                            .clip(CircleShape)
+                                            .background(ErumiPrimary)
+                                            .padding(horizontal = 4.dp, vertical = 1.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (downloadsBadgeCount > 99) "99+" else downloadsBadgeCount.toString(),
+                                            color = ErumiBackground,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            lineHeight = 9.sp
+                                        )
+                                    }
+                                }
                             }
                             Spacer(modifier = Modifier.height(3.dp))
                             Text(

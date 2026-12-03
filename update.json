@@ -1,0 +1,18 @@
+{
+  "versionCode": 11,
+  "versionName": "2.0.0",
+  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.0.apk",
+  "sha256": "b5d4277ffe3dccc4eb79187147f300ff418d863adf1bd8ab59e43d1acc5c7cee",
+  "mandatory": false,
+  "minimumSupportedVersion": 5,
+  "releaseNotes": [
+    "Unified Anime & Manhua experience in one floating pill bottom navigation bar",
+    "Live Dark Cinema and True OLED Black theme switcher in Settings",
+    "Edge-to-edge mixed New Anime & Manhua spotlight carousel",
+    "Animated running sprite pull-to-refresh and accurate catalog skeletons",
+    "Batch multi-select actions for Anime episodes and Manhua chapters",
+    "Full paginated chapter loading and locked-chapter filtering on ElfToon"
+  ],
+  "publishedAt": "2026-12-03T00:03:00Z",
+  "fileSizeBytes": 13070674
+}

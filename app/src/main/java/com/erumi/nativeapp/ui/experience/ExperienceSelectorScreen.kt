@@ -1,6 +1,7 @@
 package com.erumi.nativeapp.ui.experience
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -9,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,14 +20,19 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,22 +49,26 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.erumi.nativeapp.R
 import com.erumi.nativeapp.manga.data.local.ErumiExperience
-import com.erumi.nativeapp.ui.theme.BgCard
-import com.erumi.nativeapp.ui.theme.BgSurface
-import com.erumi.nativeapp.ui.theme.BgSurfaceElevated
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiBorder
+import com.erumi.nativeapp.ui.theme.ErumiCardBg
+import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
+import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
-import com.erumi.nativeapp.ui.theme.TextPrimary
+import com.erumi.nativeapp.ui.theme.ErumiSurface
 import kotlinx.coroutines.delay
 
 @Composable
@@ -84,10 +95,11 @@ fun ExperienceSelectorScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
         ) {
             HeroSection(
                 visible = visible,
-                screenWidth = screenWidth,
                 isSmallScreen = isSmallScreen
             )
 
@@ -98,7 +110,7 @@ fun ExperienceSelectorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isSmallScreen) 12.dp else 16.dp),
-                verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 8.dp else 12.dp)
+                verticalArrangement = Arrangement.spacedBy(if (isSmallScreen) 10.dp else 14.dp)
             ) {
                 AnimatedVisibility(
                     visible = visible,
@@ -111,7 +123,7 @@ fun ExperienceSelectorScreen(
                 ) {
                     FlipSelectionCard(
                         title = "Anime",
-                        description = "Explore amazing anime series and movies.",
+                        description = "Stream HD series, movies, and track your watchlist.",
                         icon = Icons.Filled.PlayArrow,
                         backgroundImageRes = R.drawable.anime,
                         isSelected = selectedExperience == ErumiExperience.ANIME,
@@ -136,8 +148,8 @@ fun ExperienceSelectorScreen(
                 ) {
                     FlipSelectionCard(
                         title = "Manhua",
-                        description = "Discover manhua, manhwa, and manga illustrated stories.",
-                        icon = Icons.Filled.PlayArrow,
+                        description = "Read manhua, manhwa, and manga across multiple sources.",
+                        icon = Icons.AutoMirrored.Filled.MenuBook,
                         backgroundImageRes = R.drawable.manhua,
                         isSelected = selectedExperience == ErumiExperience.MANGA,
                         isTargetCard = selectedExperience == ErumiExperience.MANGA,
@@ -151,7 +163,7 @@ fun ExperienceSelectorScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(if (isSmallScreen) 8.dp else 12.dp))
+            Spacer(modifier = Modifier.height(20.dp))
         }
     }
 }
@@ -160,20 +172,21 @@ fun ExperienceSelectorScreen(
 private fun FlipSelectionCard(
     title: String,
     description: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     backgroundImageRes: Int,
     isSelected: Boolean,
     isTargetCard: Boolean,
     experience: ErumiExperience,
     onClick: () -> Unit,
     onContinue: () -> Unit,
-    screenWidth: androidx.compose.ui.unit.Dp,
+    screenWidth: Dp,
     isSmallScreen: Boolean,
     isLargeScreen: Boolean
 ) {
+    val density = LocalDensity.current.density
     val rotation by animateFloatAsState(
         targetValue = if (isTargetCard) 180f else 0f,
-        animationSpec = tween(durationMillis = 600, easing = androidx.compose.animation.core.FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = 600, easing = FastOutSlowInEasing),
         label = "flip_rotation"
     )
 
@@ -184,9 +197,9 @@ private fun FlipSelectionCard(
     )
 
     val cardHeight = when {
-        isSmallScreen -> 200.dp
-        isLargeScreen -> 240.dp
-        else -> 220.dp
+        isSmallScreen -> 190.dp
+        isLargeScreen -> 230.dp
+        else -> 210.dp
     }
 
     Box(
@@ -203,7 +216,7 @@ private fun FlipSelectionCard(
                 .fillMaxSize()
                 .graphicsLayer {
                     rotationY = rotation
-                    cameraDistance = 12f
+                    cameraDistance = 12f * density
                 }
         ) {
             if (rotation < 90f) {
@@ -226,7 +239,7 @@ private fun FlipSelectionCard(
                 .fillMaxSize()
                 .graphicsLayer {
                     rotationY = rotation - 180f
-                    cameraDistance = 12f
+                    cameraDistance = 12f * density
                 }
         ) {
             if (rotation >= 90f) {
@@ -246,7 +259,7 @@ private fun FlipSelectionCard(
 private fun CategoryCardFront(
     title: String,
     description: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     backgroundImageRes: Int,
     isSelected: Boolean,
     onClick: () -> Unit,
@@ -254,7 +267,7 @@ private fun CategoryCardFront(
     isLargeScreen: Boolean
 ) {
     val padding = when {
-        isSmallScreen -> 12.dp
+        isSmallScreen -> 14.dp
         isLargeScreen -> 20.dp
         else -> 16.dp
     }
@@ -272,15 +285,15 @@ private fun CategoryCardFront(
     }
 
     val descriptionFontSize = when {
-        isSmallScreen -> 11.sp
-        isLargeScreen -> 13.sp
-        else -> 12.sp
+        isSmallScreen -> 12.sp
+        isLargeScreen -> 14.sp
+        else -> 13.sp
     }
 
     val ctaFontSize = when {
-        isSmallScreen -> 11.sp
-        isLargeScreen -> 13.sp
-        else -> 12.sp
+        isSmallScreen -> 12.sp
+        isLargeScreen -> 14.sp
+        else -> 13.sp
     }
 
     Surface(
@@ -304,9 +317,9 @@ private fun CategoryCardFront(
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                BgSurface.copy(alpha = 0.3f),
-                                BgSurfaceElevated.copy(alpha = 0.5f),
-                                ErumiBackground.copy(alpha = 0.85f)
+                                ErumiSurface.copy(alpha = 0.3f),
+                                ErumiElevatedSurface.copy(alpha = 0.55f),
+                                ErumiBackground.copy(alpha = 0.88f)
                             )
                         )
                     )
@@ -347,7 +360,7 @@ private fun CategoryCardFront(
                     )
                     Text(
                         text = title,
-                        color = TextPrimary,
+                        color = ErumiPrimaryText,
                         fontSize = titleFontSize,
                         fontWeight = FontWeight.Bold
                     )
@@ -359,7 +372,7 @@ private fun CategoryCardFront(
                     text = description,
                     color = ErumiSecondaryText,
                     fontSize = descriptionFontSize,
-                    lineHeight = (descriptionFontSize.value + 3).sp
+                    lineHeight = (descriptionFontSize.value + 4).sp
                 )
 
                 Spacer(modifier = Modifier.height(if (isSmallScreen) 8.dp else 12.dp))
@@ -390,11 +403,12 @@ private fun CategoryCardFront(
 private fun CategoryCardBack(
     experience: ErumiExperience,
     onClick: () -> Unit,
-    screenWidth: androidx.compose.ui.unit.Dp,
+    screenWidth: Dp,
     isSmallScreen: Boolean,
     isLargeScreen: Boolean
 ) {
     val isAnime = experience == ErumiExperience.ANIME
+    val titleText = if (isAnime) "Enter Anime Mode" else "Enter Manhua Mode"
     val descriptionText = if (isAnime) {
         "Watch your favorite anime\nor explore new stories"
     } else {
@@ -402,15 +416,15 @@ private fun CategoryCardBack(
     }
 
     val padding = when {
-        isSmallScreen -> 12.dp
+        isSmallScreen -> 14.dp
         isLargeScreen -> 20.dp
         else -> 16.dp
     }
 
     val brandingSize = when {
-        isSmallScreen -> screenWidth * 0.3f
-        isLargeScreen -> screenWidth * 0.4f
-        else -> screenWidth * 0.35f
+        isSmallScreen -> screenWidth * 0.28f
+        isLargeScreen -> screenWidth * 0.36f
+        else -> screenWidth * 0.32f
     }
 
     val spacing = when {
@@ -420,19 +434,19 @@ private fun CategoryCardBack(
     }
 
     val titleFontSize = when {
-        isSmallScreen -> 12.sp
-        isLargeScreen -> 15.sp
-        else -> 14.sp
+        isSmallScreen -> 14.sp
+        isLargeScreen -> 17.sp
+        else -> 15.sp
     }
 
     val descriptionFontSize = when {
-        isSmallScreen -> 10.sp
+        isSmallScreen -> 11.sp
         isLargeScreen -> 13.sp
         else -> 12.sp
     }
 
     val iconSize = when {
-        isSmallScreen -> 16.dp
+        isSmallScreen -> 18.dp
         isLargeScreen -> 24.dp
         else -> 20.dp
     }
@@ -440,8 +454,9 @@ private fun CategoryCardBack(
     Surface(
         modifier = Modifier
             .fillMaxSize()
+            .border(1.5.dp, ErumiPrimary.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
             .clickable(onClick = onClick),
-        color = BgCard,
+        color = ErumiCardBg,
         shape = RoundedCornerShape(24.dp)
     ) {
         Box(
@@ -450,8 +465,8 @@ private fun CategoryCardBack(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            BgSurface,
-                            BgSurfaceElevated,
+                            ErumiSurface,
+                            ErumiElevatedSurface,
                             ErumiBackground
                         )
                     )
@@ -464,7 +479,6 @@ private fun CategoryCardBack(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                // Branding image on the left
                 Image(
                     painter = painterResource(R.drawable.fullbodybranding),
                     contentDescription = "Erumi Branding",
@@ -474,7 +488,6 @@ private fun CategoryCardBack(
                     contentScale = ContentScale.Fit
                 )
 
-                // Text on the right
                 Column(
                     modifier = Modifier
                         .weight(1f)
@@ -482,7 +495,7 @@ private fun CategoryCardBack(
                     horizontalAlignment = Alignment.End
                 ) {
                     Text(
-                        text = "Click to continue",
+                        text = titleText,
                         color = ErumiPrimary,
                         fontSize = titleFontSize,
                         fontWeight = FontWeight.Bold
@@ -492,16 +505,31 @@ private fun CategoryCardBack(
                         text = descriptionText,
                         color = ErumiSecondaryText,
                         fontSize = descriptionFontSize,
-                        lineHeight = (descriptionFontSize.value + 3).sp,
+                        lineHeight = (descriptionFontSize.value + 4).sp,
                         textAlign = TextAlign.End
                     )
-                    Spacer(modifier = Modifier.height(if (isSmallScreen) 6.dp else 8.dp))
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowForward,
-                        contentDescription = null,
-                        tint = ErumiPrimary,
-                        modifier = Modifier.size(iconSize)
-                    )
+                    Spacer(modifier = Modifier.height(if (isSmallScreen) 8.dp else 10.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(ErumiPrimary)
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Tap to Continue",
+                            color = ErumiBackground,
+                            fontSize = descriptionFontSize,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = null,
+                            tint = ErumiBackground,
+                            modifier = Modifier.size(iconSize)
+                        )
+                    }
                 }
             }
         }
@@ -511,38 +539,14 @@ private fun CategoryCardBack(
 @Composable
 private fun HeroSection(
     visible: Boolean,
-    screenWidth: androidx.compose.ui.unit.Dp,
     isSmallScreen: Boolean
 ) {
-    val heroHeight = when {
-        isSmallScreen -> screenWidth * 0.35f
-        else -> 300.dp
-    }
-
-    val padding = when {
-        isSmallScreen -> 16.dp
-        else -> 24.dp
-    }
-
-    val verticalPadding = when {
-        isSmallScreen -> 12.dp
-        else -> 16.dp
-    }
-
-    val welcomeFontSize = when {
-        isSmallScreen -> 10.sp
-        else -> 12.sp
-    }
-
-    val titleFontSize = when {
-        isSmallScreen -> 20.sp
-        else -> 24.sp
-    }
-
-    val descriptionFontSize = when {
-        isSmallScreen -> 11.sp
-        else -> 13.sp
-    }
+    val heroHeight = if (isSmallScreen) 210.dp else 260.dp
+    val padding = if (isSmallScreen) 16.dp else 24.dp
+    val verticalPadding = if (isSmallScreen) 12.dp else 16.dp
+    val welcomeFontSize = if (isSmallScreen) 11.sp else 12.sp
+    val titleFontSize = if (isSmallScreen) 21.sp else 24.sp
+    val descriptionFontSize = if (isSmallScreen) 12.sp else 13.sp
 
     AnimatedVisibility(
         visible = visible,
@@ -558,7 +562,6 @@ private fun HeroSection(
                 .fillMaxWidth()
                 .height(heroHeight)
         ) {
-            // Background image with overlay
             Image(
                 painter = painterResource(R.drawable.erumi_splash),
                 contentDescription = "Hero Background",
@@ -567,22 +570,20 @@ private fun HeroSection(
                 alignment = Alignment.TopCenter
             )
 
-            // Dark gradient overlay using theme colors
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         Brush.verticalGradient(
                             colors = listOf(
-                                BgSurface.copy(alpha = 0.5f),
-                                BgSurfaceElevated.copy(alpha = 0.7f),
+                                ErumiSurface.copy(alpha = 0.5f),
+                                ErumiElevatedSurface.copy(alpha = 0.72f),
                                 ErumiBackground
                             )
                         )
                     )
             )
 
-            // Hero content
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -600,7 +601,7 @@ private fun HeroSection(
                 Spacer(modifier = Modifier.height(if (isSmallScreen) 4.dp else 6.dp))
                 Text(
                     text = "What Would You Like to",
-                    color = TextPrimary,
+                    color = ErumiPrimaryText,
                     fontSize = titleFontSize,
                     fontWeight = FontWeight.Bold
                 )

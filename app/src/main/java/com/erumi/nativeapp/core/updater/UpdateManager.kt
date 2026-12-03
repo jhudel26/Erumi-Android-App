@@ -11,7 +11,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Lifecycle-aware coordinator for checking, downloading, verifying, and installing
@@ -35,6 +37,7 @@ class UpdateManager private constructor(context: Context) {
     private var checkJob: Job? = null
     private var lastManifest: UpdateManifest? = null
     private var lastMandatory: Boolean = false
+    private val downloadGeneration = AtomicLong(0L)
     @Volatile private var hasCheckedThisSession: Boolean = false
 
     /**
@@ -47,16 +50,16 @@ class UpdateManager private constructor(context: Context) {
         if (checkJob?.isActive == true) return
 
         val isFirstSessionCheck = !hasCheckedThisSession
-        hasCheckedThisSession = true
 
         checkJob = scope.launch {
-            val (installedCode, installedName) = checker.getInstalledVersion()
-
-            // Clean up any leftover APK from an already-installed version
-            val snapshot = preferences.getSnapshot()
-            if (snapshot.pendingVersionCode > 0 && snapshot.pendingVersionCode <= installedCode) {
-                downloader.cleanupOtherVersions(keepVersionCode = null)
-                preferences.clearPendingApk()
+            val (installedCode, installedName, snapshot) = withContext(Dispatchers.IO) {
+                val version = checker.getInstalledVersion()
+                val snap = preferences.getSnapshot()
+                if (snap.pendingVersionCode > 0 && snap.pendingVersionCode <= version.first) {
+                    downloader.cleanupOtherVersions(keepVersionCode = null)
+                    preferences.clearPendingApk()
+                }
+                Triple(version.first, version.second, snap)
             }
 
             if (!force && !isFirstSessionCheck) {
@@ -70,6 +73,7 @@ class UpdateManager private constructor(context: Context) {
 
             when (val result = checker.checkForUpdate()) {
                 is UpdateCheckResult.UpToDate -> {
+                    hasCheckedThisSession = true
                     preferences.recordSuccessfulCheck()
                     if (force) {
                         _uiState.value = UpdateUiState.UpToDate(installedName, installedCode)
@@ -79,6 +83,7 @@ class UpdateManager private constructor(context: Context) {
                 }
 
                 is UpdateCheckResult.UpdateAvailable -> {
+                    hasCheckedThisSession = true
                     preferences.recordSuccessfulCheck()
                     lastManifest = result.manifest
                     lastMandatory = result.isMandatory
@@ -139,9 +144,12 @@ class UpdateManager private constructor(context: Context) {
         if (downloadJob?.isActive == true) return
         lastManifest = manifest
         lastMandatory = isMandatory
+        val token = downloadGeneration.incrementAndGet()
 
         downloadJob = scope.launch {
-            downloader.cleanupOtherVersions(keepVersionCode = manifest.versionCode)
+            withContext(Dispatchers.IO) {
+                downloader.cleanupOtherVersions(keepVersionCode = manifest.versionCode)
+            }
             _uiState.value = UpdateUiState.Downloading(
                 manifest = manifest,
                 isMandatory = isMandatory,
@@ -151,15 +159,18 @@ class UpdateManager private constructor(context: Context) {
             )
 
             when (val dlResult = downloader.download(manifest) { pct, downloaded, total ->
-                _uiState.value = UpdateUiState.Downloading(
-                    manifest = manifest,
-                    isMandatory = isMandatory,
-                    progressPercent = pct,
-                    downloadedBytes = downloaded,
-                    totalBytes = total
-                )
+                if (downloadGeneration.get() == token) {
+                    _uiState.value = UpdateUiState.Downloading(
+                        manifest = manifest,
+                        isMandatory = isMandatory,
+                        progressPercent = pct,
+                        downloadedBytes = downloaded,
+                        totalBytes = total
+                    )
+                }
             }) {
                 is ApkDownloadResult.Success -> {
+                    if (downloadGeneration.get() != token) return@launch
                     preferences.savePendingApk(
                         path = dlResult.apkFile.absolutePath,
                         versionCode = manifest.versionCode,
@@ -169,6 +180,7 @@ class UpdateManager private constructor(context: Context) {
                 }
 
                 is ApkDownloadResult.Error -> {
+                    if (downloadGeneration.get() != token) return@launch
                     _uiState.value = UpdateUiState.Error(
                         message = dlResult.message,
                         isMandatory = isMandatory,
@@ -178,13 +190,17 @@ class UpdateManager private constructor(context: Context) {
                 }
 
                 ApkDownloadResult.Cancelled -> {
+                    if (downloadGeneration.get() != token) return@launch
                     if (isMandatory) {
+                        val (installedCode, installedName) = withContext(Dispatchers.IO) {
+                            checker.getInstalledVersion()
+                        }
                         _uiState.value = UpdateUiState.Available(
                             manifest = manifest,
-                            currentVersionName = checker.getInstalledVersion().second,
-                            currentVersionCode = checker.getInstalledVersion().first,
+                            currentVersionName = installedName,
+                            currentVersionCode = installedCode,
                             isMandatory = true,
-                            isUnsupportedVersion = true
+                            isUnsupportedVersion = installedCode < manifest.minimumSupportedVersion.toLong()
                         )
                     } else {
                         _uiState.value = UpdateUiState.Idle
@@ -262,6 +278,7 @@ class UpdateManager private constructor(context: Context) {
     fun cancelDownload() {
         val current = _uiState.value
         if (current is UpdateUiState.Downloading && !current.isMandatory) {
+            downloadGeneration.incrementAndGet()
             downloadJob?.cancel()
             _uiState.value = UpdateUiState.Idle
         }
@@ -269,7 +286,7 @@ class UpdateManager private constructor(context: Context) {
 
     fun retryLastAction() {
         val state = _uiState.value
-        val manifest = (state as? UpdateUiState.Error)?.manifest ?: lastManifest
+        val manifest = (state as? UpdateUiState.Error)?.manifest
         if (manifest != null) {
             startDownload(manifest, lastMandatory)
         } else {

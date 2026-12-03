@@ -119,6 +119,9 @@ class MangaRepository(
         val cachedById = if (!mangaUrl.startsWith("http", ignoreCase = true)) {
             db.mangaDao().getById(mangaUrl)
         } else null
+        if (!mangaUrl.startsWith("http", ignoreCase = true) && cachedById == null) {
+            return MangaResult.Error("Manga details unavailable offline")
+        }
         val resolvedUrl = cachedById?.url ?: mangaUrl
         val targetSource = if (cachedById != null) {
             sourceForManga(cachedById.id, resolvedUrl)
@@ -171,13 +174,17 @@ class MangaRepository(
 
         return when (val result = effectiveResult) {
             is MangaResult.Success -> {
+                val existingById = db.chapterDao().getForManga(mangaId).associateBy { it.id }
                 val chapters = result.data.map { chapter ->
-                    val local = db.chapterDao().getById(chapter.id)
+                    val local = existingById[chapter.id]
                     chapter.copy(
                         isRead = local?.isRead == true,
                         isDownloaded = chapter.id in downloaded
                     )
-                }
+                }.sortedWith(
+                    compareByDescending<MangaChapter> { it.number ?: Float.MIN_VALUE }
+                        .thenByDescending { it.name }
+                )
                 db.chapterDao().upsertAll(chapters.map {
                     MangaChapterEntity(
                         id = it.id,
@@ -218,13 +225,14 @@ class MangaRepository(
     }
 
     suspend fun getPages(chapterUrl: String): MangaResult<List<MangaPage>> {
-        // Check if chapter is downloaded
+        // Check if chapter is downloaded (exact or trailing-slash agnostic)
         val download = db.downloadDao().getByChapterUrl(chapterUrl)
+            ?: db.downloadDao().getByChapterUrl(chapterUrl.trimEnd('/'))
+            ?: db.downloadDao().getByChapterUrl("${chapterUrl.trimEnd('/')}/")
         if (download != null && download.status == "COMPLETED" && download.localDir != null) {
-            // Load from local files
             val dir = java.io.File(download.localDir)
             if (dir.exists()) {
-                val localFiles = dir.listFiles()
+                val localFiles = dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") }
                 if (!localFiles.isNullOrEmpty()) {
                     return MangaResult.Success(
                         localFiles.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: 0 }
@@ -455,6 +463,13 @@ class MangaRepository(
 
     suspend fun removeFromLibrary(mangaId: String) = db.libraryDao().remove(mangaId)
 
+    suspend fun markChaptersRead(chapterIds: List<String>, isRead: Boolean) {
+        if (chapterIds.isEmpty()) return
+        chapterIds.chunked(500).forEach { chunk ->
+            db.chapterDao().setReadStatus(chunk, isRead)
+        }
+    }
+
     suspend fun saveProgress(progress: MangaReadingProgress) {
         db.progressDao().upsert(
             MangaReadingProgressEntity(
@@ -521,14 +536,47 @@ class MangaRepository(
     }
 
     private suspend fun MangaResult<MangaPagedResult>.alsoCacheList(): MangaResult<MangaPagedResult> {
-        if (this is MangaResult.Success) {
-            db.mangaDao().upsertAll(data.items.map { it.toEntity() })
+        if (this is MangaResult.Success && data.items.isNotEmpty()) {
+            val entities = data.items.map { it.toEntity() }
+            db.mangaDao().insertAllIgnore(entities)
+            entities.forEach { entity ->
+                db.mangaDao().updateSummary(
+                    id = entity.id,
+                    title = entity.title,
+                    coverUrl = entity.coverUrl,
+                    latestChapter = entity.latestChapter,
+                    status = entity.status,
+                    contentType = entity.contentType,
+                    rating = entity.rating,
+                    genres = entity.genres
+                )
+            }
         }
         return this
     }
 
     private suspend fun cacheDetails(details: MangaDetails) {
         db.mangaDao().upsert(details.manga.toEntity(details))
+    }
+
+    private fun encodeStringList(list: List<String>): String {
+        if (list.isEmpty()) return "[]"
+        val arr = org.json.JSONArray()
+        list.forEach { arr.put(it) }
+        return arr.toString()
+    }
+
+    private fun decodeStringList(raw: String, legacySeparator: Char): List<String> {
+        if (raw.isBlank()) return emptyList()
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("[")) {
+            val parsed = runCatching {
+                val arr = org.json.JSONArray(trimmed)
+                List(arr.length()) { idx -> arr.optString(idx) }.filter { it.isNotBlank() }
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return raw.split(legacySeparator).map { it.trim() }.filter { it.isNotBlank() }
     }
 
     private fun Manga.toEntity(details: MangaDetails? = null) = MangaEntity(
@@ -540,11 +588,11 @@ class MangaRepository(
         description = details?.description,
         author = details?.author,
         artist = details?.artist,
-        genres = genres.joinToString(","),
+        genres = encodeStringList(genres),
         status = status.name,
         contentType = contentType.name,
         rating = rating,
-        alternativeTitles = details?.alternativeTitles?.joinToString("|").orEmpty(),
+        alternativeTitles = encodeStringList(details?.alternativeTitles.orEmpty()),
         latestChapter = latestChapter,
         chapterCount = details?.chapterCount ?: 0,
         updatedAt = System.currentTimeMillis()
@@ -561,11 +609,11 @@ class MangaRepository(
             status = runCatching { MangaPublicationStatus.valueOf(status) }.getOrDefault(MangaPublicationStatus.UNKNOWN),
             contentType = runCatching { MangaContentType.valueOf(contentType) }.getOrDefault(MangaContentType.UNKNOWN),
             rating = rating,
-            genres = genres.split(",").filter { it.isNotBlank() }
+            genres = decodeStringList(genres, ',')
         )
         return MangaDetails(
             manga = manga,
-            alternativeTitles = alternativeTitles.split("|").filter { it.isNotBlank() },
+            alternativeTitles = decodeStringList(alternativeTitles, '|'),
             description = description,
             author = author,
             artist = artist,
