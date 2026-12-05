@@ -32,7 +32,7 @@ android {
     signingConfigs {
         create("Erumi") {
             keyAlias = "Erumiapp"
-            storeFile = file("D:\\JHUDEL PROJECTS\\ERUMI NATIVE\\key")
+            storeFile = file("D:/JHUDEL PROJECTS/ERUMI NATIVE/key")
             storePassword = "152526"
             keyPassword = "152526"
         }
