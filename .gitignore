@@ -30,3 +30,6 @@ Thumbs.db
 **/debug/
 app/release/
 app/debug/
+
+# Temporary sprite assets
+running sprite/

@@ -31,6 +31,24 @@ class FuzzyMatcherTest {
         val info3 = FuzzyMatcher.parseSeasonAndPart(title3)
         assertEquals(3, info3.season) // "new world" -> Season 3
         assertEquals(2, info3.part)
+
+        // Test numeric suffix season detection (e.g., "Goblin Slayer 2")
+        val title4 = "Goblin Slayer 2"
+        val info4 = FuzzyMatcher.parseSeasonAndPart(title4)
+        assertEquals(2, info4.season)
+        assertNull(info4.part)
+
+        // Test roman numeral suffix season detection (e.g., "Goblin Slayer II")
+        val title5 = "Goblin Slayer II"
+        val info5 = FuzzyMatcher.parseSeasonAndPart(title5)
+        assertEquals(2, info5.season)
+        assertNull(info5.part)
+
+        // Test that "Goblin Slayer" (no suffix) returns null season
+        val title6 = "Goblin Slayer"
+        val info6 = FuzzyMatcher.parseSeasonAndPart(title6)
+        assertNull(info6.season)
+        assertNull(info6.part)
     }
 
     @Test
@@ -52,6 +70,15 @@ class FuzzyMatcherTest {
 
         val rightMatch = "Solo Leveling: Arise from the Shadow Season 2"
         assertTrue(FuzzyMatcher.isValidTitleMatch(query, rightMatch, "solo-leveling-season-2"))
+
+        // Test numeric suffix season matching (e.g., "Goblin Slayer 2" should not match "Goblin Slayer")
+        val query2 = "Goblin Slayer 2"
+        val wrongSeason2 = "Goblin Slayer"
+        assertFalse(FuzzyMatcher.isValidTitleMatch(query2, wrongSeason2))
+
+        // Test that "Goblin Slayer 2" matches "Goblin Slayer II"
+        val rightMatch2 = "Goblin Slayer II"
+        assertTrue(FuzzyMatcher.isValidTitleMatch(query2, rightMatch2, "goblin-slayer-ii"))
     }
 
     @Test
