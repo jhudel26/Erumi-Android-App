@@ -30,10 +30,16 @@ android {
     }
 
     signingConfigs {
-        val keystoreFile = rootProject.file("release-keystore.jks")
+        val keystoreFile = rootProject.file("key")
         val ksPass = System.getenv("KEYSTORE_PASSWORD")
         val kAlias = System.getenv("KEY_ALIAS")
         val kPass = System.getenv("KEY_PASSWORD")
+        create("Erumi") {
+            keyAlias = "Erumiapp"
+            storeFile = file("D:\\JHUDEL PROJECTS\\ERUMI NATIVE\\key")
+            storePassword = "152526"
+            keyPassword = "152526"
+        }
         if (keystoreFile.exists() && !ksPass.isNullOrBlank() && !kAlias.isNullOrBlank() && !kPass.isNullOrBlank()) {
             create("release") {
                 storeFile = keystoreFile
