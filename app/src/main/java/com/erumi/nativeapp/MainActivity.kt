@@ -106,6 +106,8 @@ class MainActivity : ComponentActivity() {
                             prefsLoaded = true
                         }
                         keepSystemSplash.set(false)
+                        // Check for updates on app launch
+                        updateManager.checkForUpdates(force = false)
                     }
 
                     // Handle battery optimization intent
