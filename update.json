@@ -2,7 +2,7 @@
   "versionCode": 12,
   "versionName": "2.0.1",
   "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.1.apk",
-  "sha256": "d73589dc7756eda513cdbf3d28bfa148734ff47b743a418c428243afa0320e8d",
+  "sha256": "9f2d96af0a0e5e7c29f6f618fe0203e5be9bde4ea70b48c2c4fbb1c1c4b08f80",
   "mandatory": false,
   "minimumSupportedVersion": 5,
   "releaseNotes": [
@@ -11,8 +11,9 @@
     "Added season matching validation to prevent mismatches (e.g., 'Goblin Slayer 2' won't match 'Goblin Slayer')",
     "Added comprehensive unit tests for new season detection logic",
     "Code cleanup in MangaComponents (removed unused imports)",
-    "Fixed security warning by removing WorkManager auto-added RECEIVE_BOOT_COMPLETED permission"
+    "Fixed security warning by removing WorkManager auto-added RECEIVE_BOOT_COMPLETED permission",
+    "Added auto-updater check on app launch"
   ],
   "publishedAt": "2026-12-05T00:00:00Z",
-  "fileSizeBytes": 13070018
+  "fileSizeBytes": 13069790
 }
