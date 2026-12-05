@@ -15,6 +15,8 @@ object FuzzyMatcher {
     private val SEASON_NUM_REGEX = Regex("""\b(?:season|s)\s*([0-9]{1,2})\b""")
     private val SEASON_NTH_REGEX = Regex("""\b([0-9]{1,2})(?:st|nd|rd|th)\s+season\b""")
     private val SEASON_ROMAN_REGEX = Regex("""\bseason\s+(i|ii|iii|iv|v|vi|vii|viii|ix|x)\b""")
+    private val SEASON_SUFFIX_NUM_REGEX = Regex("""\s+([2-9]|[1-2][0-9])\s*$""")
+    private val SEASON_SUFFIX_ROMAN_REGEX = Regex("""\s+(ii|iii|iv|v|vi|vii|viii|ix|x)\s*$""")
     private val PART_NUM_REGEX = Regex("""\b(?:part|cour)\s*([0-9]{1,2})\b""")
     private val PART_NTH_REGEX = Regex("""\b([0-9]{1,2})(?:st|nd|rd|th)\s+(?:part|cour)\b""")
     private val PART_ROMAN_REGEX = Regex("""\b(?:part|cour)\s+(i|ii|iii|iv|v|vi|vii|viii|ix|x)\b""")
@@ -79,6 +81,32 @@ object FuzzyMatcher {
                 val mRoman = SEASON_ROMAN_REGEX.find(s)
                 if (mRoman != null) {
                     season = ROMAN_MAP[mRoman.groupValues[1]]
+                }
+            }
+        }
+
+        if (season == null) {
+            // Try numeric suffix (e.g., "Goblin Slayer 2" -> season 2)
+            // But avoid matching "Part 3" at the end
+            val mSuffixNum = SEASON_SUFFIX_NUM_REGEX.find(s)
+            if (mSuffixNum != null) {
+                val matchStart = mSuffixNum.range.first
+                val beforeMatch = s.substring(0, matchStart).lowercase()
+                // Don't match if preceded by "part" or "cour"
+                if (!beforeMatch.endsWith("part") && !beforeMatch.endsWith("cour")) {
+                    season = mSuffixNum.groupValues[1].toIntOrNull()
+                }
+            }
+            if (season == null) {
+                // Try roman numeral suffix (e.g., "Goblin Slayer II" -> season 2)
+                val mSuffixRoman = SEASON_SUFFIX_ROMAN_REGEX.find(s)
+                if (mSuffixRoman != null) {
+                    val matchStart = mSuffixRoman.range.first
+                    val beforeMatch = s.substring(0, matchStart).lowercase()
+                    // Don't match if preceded by "part" or "cour"
+                    if (!beforeMatch.endsWith("part") && !beforeMatch.endsWith("cour")) {
+                        season = ROMAN_MAP[mSuffixRoman.groupValues[1]]
+                    }
                 }
             }
         }
@@ -165,6 +193,9 @@ object FuzzyMatcher {
             return false
         }
         if (qInfo.season != null && qInfo.season > 1 && cInfo.season == 1) {
+            return false
+        }
+        if (qInfo.season != null && qInfo.season > 1 && cInfo.season == null) {
             return false
         }
         if (qInfo.season == null && cInfo.season != null && cInfo.season > 1) {
