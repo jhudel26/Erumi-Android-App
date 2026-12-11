@@ -55,9 +55,9 @@ class DatabaseConverters {
 
 // Migration from version 1 to 2: Add ImageCacheEntity
 val MIGRATION_1_2 = object : Migration(1, 2) {
-    override fun migrate(database: SupportSQLiteDatabase) {
+    override fun migrate(db: SupportSQLiteDatabase) {
         // Create image_cache table
-        database.execSQL("""
+        db.execSQL("""
             CREATE TABLE IF NOT EXISTS image_cache (
                 animeId TEXT PRIMARY KEY NOT NULL,
                 resolvedPosterUrl TEXT,
@@ -71,7 +71,7 @@ val MIGRATION_1_2 = object : Migration(1, 2) {
 
 // Migration from version 2 to 3: No-op (schema unchanged)
 val MIGRATION_2_3 = object : Migration(2, 3) {
-    override fun migrate(database: SupportSQLiteDatabase) {
+    override fun migrate(db: SupportSQLiteDatabase) {
         // No schema changes - this is a version bump only
     }
 }

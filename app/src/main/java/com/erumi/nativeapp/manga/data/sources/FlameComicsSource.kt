@@ -13,7 +13,6 @@ import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
 import com.google.gson.JsonParser
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -49,18 +48,44 @@ class FlameComicsSource(
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getPopular(page)
         val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        return fetchSeriesList("$BASE_URL/browse?search=$encoded")
+        val url = if (page > 1) {
+            "$BASE_URL/browse?search=$encoded&page=$page"
+        } else {
+            "$BASE_URL/browse?search=$encoded"
+        }
+        return fetchSeriesList(url)
     }
 
-    override suspend fun getByGenre(genre: String, page: Int): MangaResult<MangaPagedResult> =
-        fetchSeriesList("$BASE_URL/browse")
+    override suspend fun getByGenre(genre: String, page: Int): MangaResult<MangaPagedResult> {
+        val slug = genre.trim().lowercase(Locale.US).replace(' ', '-')
+        val url = if (page > 1) {
+            "$BASE_URL/genre/$slug?page=$page"
+        } else {
+            "$BASE_URL/genre/$slug"
+        }
+        return fetchSeriesList(url)
+    }
 
     override suspend fun browse(
         page: Int,
         sort: MangaSortOption,
         genre: String?,
         status: String?
-    ): MangaResult<MangaPagedResult> = fetchSeriesList("$BASE_URL/browse")
+    ): MangaResult<MangaPagedResult> {
+        if (!genre.isNullOrBlank()) return getByGenre(genre, page)
+        val path = when (sort) {
+            MangaSortOption.POPULARITY, MangaSortOption.RATING -> "popular"
+            MangaSortOption.LATEST_UPDATES -> "latest"
+            MangaSortOption.RECENTLY_ADDED -> "new"
+            MangaSortOption.ALPHABETICAL -> "alphabetical"
+        }
+        val url = if (page > 1) {
+            "$BASE_URL/browse?order=$path&page=$page"
+        } else {
+            "$BASE_URL/browse?order=$path"
+        }
+        return fetchSeriesList(url)
+    }
 
     override suspend fun getDetails(mangaUrl: String): MangaResult<MangaDetails> = withContext(Dispatchers.IO) {
         runCatching {
@@ -92,7 +117,10 @@ class FlameComicsSource(
             val tags = seriesObj?.get("tags")?.takeIf { it.isJsonArray }?.asJsonArray
                 ?.mapNotNull { it.asStringOrNull() }.orEmpty()
 
-            val chapters = parseChapters(seriesObj, seriesId)
+            val chaptersArray = nextData?.getAsJsonObject("props")
+                ?.getAsJsonObject("pageProps")
+                ?.getAsJsonArray("chapters")
+            val chapters = if (chaptersArray != null) parseChapters(chaptersArray, seriesId) else emptyList()
 
             val manga = Manga(
                 id = "$ID:$seriesId",
@@ -125,12 +153,23 @@ class FlameComicsSource(
             val absolute = absolutize(mangaUrl)
             val html = fetchHtml(absolute)
             val nextData = extractNextData(html)
-            val seriesObj = nextData?.getAsJsonObject("props")
-                ?.getAsJsonObject("pageProps")
-                ?.getAsJsonObject("series")
+
+            val pageProps = nextData?.getAsJsonObject("props")?.getAsJsonObject("pageProps")
+            if (pageProps == null) {
+                error("Could not find pageProps in NEXT_DATA for $absolute")
+            }
+
+            // Get series metadata from pageProps.series
+            val seriesObj = pageProps.getAsJsonObject("series")
+
+            // Get chapters from pageProps.chapters (TOP LEVEL - not inside series!)
+            val chaptersArray = pageProps.getAsJsonArray("chapters")
+            if (chaptersArray == null) {
+                error("Could not find chapters array in pageProps for $absolute")
+            }
 
             val seriesId = seriesObj?.get("series_id")?.asString ?: mangaUrl.substringAfter("/series/").substringBefore('/')
-            parseChapters(seriesObj, seriesId)
+            parseChapters(chaptersArray, seriesId)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
             onFailure = { MangaResult.Error(it.message ?: "Failed to load Flame Comics chapters", it) }
@@ -142,9 +181,36 @@ class FlameComicsSource(
             val absolute = absolutize(chapterUrl)
             val html = fetchHtml(absolute)
             val nextData = extractNextData(html)
-            val chapterObj = nextData?.getAsJsonObject("props")
+
+            // Try primary path: props.pageProps.chapter
+            var chapterObj = nextData?.getAsJsonObject("props")
                 ?.getAsJsonObject("pageProps")
                 ?.getAsJsonObject("chapter")
+
+            // Fallback paths
+            if (chapterObj == null) {
+                chapterObj = nextData?.getAsJsonObject("props")
+                    ?.getAsJsonObject("pageProps")
+                    ?.getAsJsonObject("data")?.getAsJsonObject("chapter")
+            }
+            if (chapterObj == null) {
+                chapterObj = nextData?.getAsJsonObject("props")
+                    ?.getAsJsonObject("pageProps")
+                    ?.getAsJsonObject("chapterData")
+            }
+
+            // Try to find chapter object by searching for keys containing "chapter"
+            if (chapterObj == null) {
+                val pageProps = nextData?.getAsJsonObject("props")?.getAsJsonObject("pageProps")
+                pageProps?.keySet()?.forEach { key ->
+                    if (key.lowercase().contains("chapter")) {
+                        val obj = pageProps.getAsJsonObject(key)
+                        if (obj != null) {
+                            chapterObj = obj
+                        }
+                    }
+                }
+            }
 
             val seriesId = chapterObj?.get("series_id")?.asString
                 ?: absolute.substringAfter("/series/").substringBefore('/')
@@ -166,12 +232,61 @@ class FlameComicsSource(
                     }
             }
 
+            // Additional fallback: check for "pages" array or "page_urls"
+            if (pages.isEmpty()) {
+                val pagesArray = chapterObj?.get("pages")?.takeIf { it.isJsonArray }?.asJsonArray
+                if (pagesArray != null) {
+                    pagesArray.forEachIndexed { index, pageEl ->
+                        val pageObj = pageEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEachIndexed
+                        val url = pageObj.get("url")?.asStringOrNull()
+                            ?: pageObj.get("image_url")?.asStringOrNull()
+                            ?: pageObj.get("src")?.asStringOrNull()
+                        if (!url.isNullOrBlank()) {
+                            val fullUrl = if (url.startsWith("http")) url else "$CDN_BASE$url"
+                            pages.add(MangaPage(index = index, imageUrl = fullUrl))
+                        }
+                    }
+                }
+            }
+
+            // Check for "page_urls" array
+            if (pages.isEmpty()) {
+                val pageUrls = chapterObj?.get("page_urls")?.takeIf { it.isJsonArray }?.asJsonArray
+                if (pageUrls != null) {
+                    pageUrls.forEachIndexed { index, urlEl ->
+                        val url = urlEl.asStringOrNull()
+                        if (!url.isNullOrBlank()) {
+                            val fullUrl = if (url.startsWith("http")) url else "$CDN_BASE$url"
+                            pages.add(MangaPage(index = index, imageUrl = fullUrl))
+                        }
+                    }
+                }
+            }
+
+            // Check for "images" as array (not object)
+            if (pages.isEmpty()) {
+                val imagesArray = chapterObj?.get("images")?.takeIf { it.isJsonArray }?.asJsonArray
+                if (imagesArray != null) {
+                    imagesArray.forEachIndexed { index, imgEl ->
+                        val imgObj = imgEl.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEachIndexed
+                        val url = imgObj.get("url")?.asStringOrNull()
+                            ?: imgObj.get("src")?.asStringOrNull()
+                            ?: imgObj.get("name")?.asStringOrNull()?.let { "$CDN_BASE/uploads/images/series/$seriesId/$token/$it" }
+                        if (!url.isNullOrBlank()) {
+                            pages.add(MangaPage(index = index, imageUrl = url))
+                        }
+                    }
+                }
+            }
+
             if (pages.isEmpty()) {
                 // Fallback to preload image links in head
                 val preloadRegex = Regex("""https://cdn\.flamecomics\.xyz/uploads/images/series/[^"'\s]+\.(?:jpg|webp|png)""")
                 val matched = preloadRegex.findAll(html).map { it.value }.distinct().toList()
-                matched.forEachIndexed { idx, url ->
-                    pages.add(MangaPage(index = idx, imageUrl = url))
+                if (matched.isNotEmpty()) {
+                    matched.forEachIndexed { idx, url ->
+                        pages.add(MangaPage(index = idx, imageUrl = url))
+                    }
                 }
             }
 
@@ -226,10 +341,9 @@ class FlameComicsSource(
         )
     }
 
-    private fun parseChapters(seriesObj: JsonObject?, seriesId: String): List<MangaChapter> {
-        val chapterArray = seriesObj?.get("chapters")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
+    private fun parseChapters(chaptersArray: com.google.gson.JsonArray, seriesId: String): List<MangaChapter> {
         val list = mutableListOf<MangaChapter>()
-        for (el in chapterArray) {
+        for (el in chaptersArray) {
             val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
             val chNumStr = obj.get("chapter").asStringOrNull().orEmpty()
             val chTitle = obj.get("title").asStringOrNull().orEmpty()

@@ -52,10 +52,10 @@ class MangaSourceManager(
     fun sourcePriority(sourceId: String): Int = when (sourceId) {
         ElfToonSource.ID -> 6
         AsuraScansSource.ID -> 5
+        FlameComicsSource.ID -> 5  // High priority: dedicated high-quality cultivation/martial arts source
         ManhuaPlusSource.ID -> 4
-        FlameComicsSource.ID -> 3
-        ManganatoSource.ID -> 2
-        ManhuaScanSource.ID -> 1
+        ManganatoSource.ID -> 3
+        ManhuaScanSource.ID -> 2
         else -> 0
     }
 

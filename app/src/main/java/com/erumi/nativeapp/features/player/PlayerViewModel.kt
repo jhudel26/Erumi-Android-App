@@ -125,7 +125,7 @@ class PlayerViewModel(
             }
 
             if (animePoster.isNullOrBlank()) {
-                val cached = libraryRepo.getPosterForAnime(resolvedAnimeId, animeTitle)
+                val cached = libraryRepo.getPosterForAnime(resolvedAnimeId)
                 if (!cached.isNullOrBlank()) {
                     animePoster = cached
                 } else {
