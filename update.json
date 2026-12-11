@@ -2,7 +2,7 @@
   "versionCode": 13,
   "versionName": "2.0.2",
   "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.2.apk",
-  "sha256": "",
+  "sha256": "7d2e47920e33426488e7f8629adfbe3886311c24b720ed794d6fe9917065f8a8",
   "mandatory": false,
   "minimumSupportedVersion": 5,
   "releaseNotes": [
@@ -14,5 +14,5 @@
     "Code quality fixes and optimizations"
   ],
   "publishedAt": "2026-12-12T06:00:00Z",
-  "fileSizeBytes": 0
+  "fileSizeBytes": 13195429
 }
