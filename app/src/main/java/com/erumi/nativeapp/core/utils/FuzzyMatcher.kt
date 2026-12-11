@@ -39,6 +39,8 @@ object FuzzyMatcher {
         "territory", "optimistic", "easygoing", "adventure", "adventurer", "reincarnated",
         "overpowered", "level", "skill", "skills", "dungeon", "slime", "demon", "king",
         "queen", "prince", "princess", "season", "cour", "part", "episode", "tv"
+        // REMOVED: cultivation, martial, arts, action, fantasy, supernatural, manhua, manhwa, webtoon
+        // These are STRONG genre signals for manga/manhua sources, not weak words
     )
 
     fun cleanForSearch(query: String): String {
@@ -162,21 +164,15 @@ object FuzzyMatcher {
         if (sa == sb) return 1.0
         if (sa.isEmpty() || sb.isEmpty()) return 0.0
 
-        fun bigrams(s: String): Set<String> {
-            val set = mutableSetOf<String>()
-            for (i in 0 until s.length - 1) {
-                set.add(s.substring(i, i + 2))
-            }
-            return set
-        }
+        // Use token-based Jaccard for better search relevance
+        // Bigram similarity produces too many false positives (e.g., "Solo Leveling" ~ "Solo Farming")
+        val tokensA = cleanWords(sa).toSet()
+        val tokensB = cleanWords(sb).toSet()
+        if (tokensA.isEmpty() && tokensB.isEmpty()) return 1.0
+        if (tokensA.isEmpty() || tokensB.isEmpty()) return 0.0
 
-        val bigramsA = bigrams(sa)
-        val bigramsB = bigrams(sb)
-        if (bigramsA.isEmpty() && bigramsB.isEmpty()) return 1.0
-        if (bigramsA.isEmpty() || bigramsB.isEmpty()) return 0.0
-
-        val intersection = bigramsA.intersect(bigramsB)
-        return 2.0 * intersection.size / (bigramsA.size + bigramsB.size)
+        val intersection = tokensA.intersect(tokensB)
+        return intersection.size.toDouble() / (tokensA.size + tokensB.size - intersection.size)
     }
 
     fun isValidTitleMatch(query: String, candidateName: String, candidateSlug: String = ""): Boolean {

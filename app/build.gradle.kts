@@ -31,7 +31,7 @@ android {
 
     signingConfigs {
         create("Erumi") {
-            keyAlias = "Erumiapp"
+            keyAlias = "erumiapp"
             storeFile = file("D:/JHUDEL PROJECTS/ERUMI NATIVE/key")
             storePassword = "152526"
             keyPassword = "152526"
@@ -42,7 +42,7 @@ android {
         release {
             signingConfig = signingConfigs.getByName("Erumi")
             isMinifyEnabled = true
-            isShrinkResources = true
+            isShrinkResources = false
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

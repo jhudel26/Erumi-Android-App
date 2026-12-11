@@ -370,7 +370,7 @@ fun MangaHeroCarousel(
                                 color = com.erumi.nativeapp.ui.theme.ErumiBackground
                             )
                         }
-                        manga.contentType?.let { type ->
+                        manga.contentType.let { type ->
                             if (type != MangaContentType.UNKNOWN) {
                                 Text(
                                     text = type.name.uppercase(),
@@ -379,7 +379,7 @@ fun MangaHeroCarousel(
                                 )
                             }
                         }
-                        if (manga.rating != null && manga.rating!! > 0) {
+                        if (manga.rating != null && manga.rating > 0) {
                             Text(
                                 text = "★ ${String.format(Locale.US, "%.1f", manga.rating)}",
                                 style = MaterialTheme.typography.labelSmall.copy(

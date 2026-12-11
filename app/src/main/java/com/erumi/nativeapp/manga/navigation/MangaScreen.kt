@@ -1,11 +1,11 @@
 package com.erumi.nativeapp.manga.navigation
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LibraryBooks
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -20,7 +20,9 @@ sealed class MangaScreen(
     data object Home : MangaScreen("manga_home", "Home", Icons.Default.Home)
     data object Discover : MangaScreen("manga_discover", "Discover", Icons.Default.Explore)
     data object Search : MangaScreen("manga_search", "Search", Icons.Default.Search)
-    data object Library : MangaScreen("manga_library", "Library", Icons.Default.LibraryBooks)
+    data object Library : MangaScreen("manga_library", "Library",
+        Icons.AutoMirrored.Filled.LibraryBooks
+    )
     data object History : MangaScreen("manga_history", "History", Icons.Default.History)
     data object Downloads : MangaScreen("manga_downloads", "Downloads", Icons.Default.Download)
     data object Settings : MangaScreen("manga_settings", "Settings", Icons.Default.Settings)

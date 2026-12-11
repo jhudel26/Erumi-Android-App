@@ -296,10 +296,22 @@ class MangaRepository(
         val clusters = mutableListOf<Cluster>()
         val keyToIndex = HashMap<String, Int>()
 
-        perSourceItems.forEach { (_, items) ->
+        perSourceItems.forEach { (source, items) ->
             items.forEachIndexed { index, manga ->
                 val norm = FuzzyMatcher.cleanForSearch(manga.title)
                 if (norm.isBlank()) return@forEachIndexed
+
+                // Pre-filter: skip results that don't match the search query well enough
+                // Use token-based similarity with minimum threshold to avoid irrelevant results
+                if (!searchQuery.isNullOrBlank()) {
+                    val similarity = FuzzyMatcher.titleSimilarity(searchQuery, manga.title)
+                    if (similarity < 0.25) return@forEachIndexed  // Minimum 25% token overlap
+
+                    // Additional validation: ensure meaningful word overlap
+                    if (!FuzzyMatcher.isValidTitleMatch(searchQuery, manga.title, manga.url)) {
+                        return@forEachIndexed
+                    }
+                }
 
                 val candidateScore = scoreMangaCandidate(manga, index, searchQuery)
                 val existingIdx = keyToIndex[norm] ?: clusters.indexOfFirst { cluster ->

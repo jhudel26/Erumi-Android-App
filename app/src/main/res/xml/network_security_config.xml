@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev</domain>
+    </domain-config>
+</network-security-config>

@@ -333,7 +333,7 @@ class ImageResolver(private val context: Context) {
         }
     }
 
-    suspend fun resolveBannerUrl(manga: Manga): String? = withContext(Dispatchers.IO) {
+    suspend fun resolveBannerUrl(_manga: Manga): String? = withContext(Dispatchers.IO) {
         null
     }
 

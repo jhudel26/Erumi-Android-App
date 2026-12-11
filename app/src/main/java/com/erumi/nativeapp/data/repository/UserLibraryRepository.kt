@@ -92,7 +92,7 @@ class UserLibraryRepository(
         val resolvedPoster = if (!poster.isNullOrBlank()) {
             poster
         } else {
-            getPosterForAnime(animeId, animeTitle)
+            getPosterForAnime(animeId)
         }
 
         db.watchHistoryDao().upsertHistory(
@@ -127,7 +127,7 @@ class UserLibraryRepository(
         }
     }
 
-    suspend fun getPosterForAnime(animeId: String, animeTitle: String): String? = withContext(Dispatchers.IO) {
+    suspend fun getPosterForAnime(animeId: String): String? = withContext(Dispatchers.IO) {
         val cwPoster = db.continueWatchingDao().getByAnimeId(animeId)?.poster
         if (!cwPoster.isNullOrBlank()) return@withContext cwPoster
 
