@@ -127,8 +127,7 @@ fun UnifiedHeroCarousel(
                 val resolved = when (item) {
                     is HeroMediaItem.AnimeHero -> imageResolver.resolveBannerUrl(item.anime)
                         ?: imageResolver.resolvePosterUrl(item.anime)
-                    is HeroMediaItem.MangaHero -> imageResolver.resolveBannerUrl(item.manga)
-                        ?: imageResolver.resolvePosterUrl(item.manga)
+                    is HeroMediaItem.MangaHero -> imageResolver.resolvePosterUrl(item.manga)
                 }
                 if (!resolved.isNullOrBlank()) {
                     resolvedImages[key] = resolved

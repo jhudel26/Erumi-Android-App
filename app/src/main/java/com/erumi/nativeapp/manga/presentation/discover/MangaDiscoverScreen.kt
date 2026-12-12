@@ -214,40 +214,43 @@ class MangaDiscoverViewModel(application: Application) : AndroidViewModel(applic
         val state = _uiState.value
         val genre = state.genre.takeUnless { it == "All" }
         val status = state.status.takeUnless { it == "All" }?.lowercase()
-        when (val result = repo.browse(page, state.sort, genre, status)) {
-            is MangaResult.Success -> {
-                val filtered = result.data.items.filter { manga ->
-                    when (state.contentType) {
-                        "Manga" -> manga.contentType.name.equals("MANGA", true) || manga.contentType.name == "UNKNOWN"
-                        "Manhwa" -> manga.contentType.name.equals("MANHWA", true) || manga.contentType.name == "UNKNOWN"
-                        "Manhua" -> manga.contentType.name.equals("MANHUA", true) || manga.contentType.name == "UNKNOWN"
-                        else -> true
+        repo.browseProgressive(page, state.sort, genre, status)
+            .collect { result ->
+                when (result) {
+                    is MangaResult.Success -> {
+                        val filtered = result.data.items.filter { manga ->
+                            when (state.contentType) {
+                                "Manga" -> manga.contentType.name.equals("MANGA", true) || manga.contentType.name == "UNKNOWN"
+                                "Manhwa" -> manga.contentType.name.equals("MANHWA", true) || manga.contentType.name == "UNKNOWN"
+                                "Manhua" -> manga.contentType.name.equals("MANHUA", true) || manga.contentType.name == "UNKNOWN"
+                                else -> true
+                            }
+                        }
+                        _uiState.update {
+                            val combined = if (reset) filtered else (it.items + filtered)
+                            it.copy(
+                                items = combined.distinctBy { m -> m.id },
+                                page = page,
+                                hasNext = result.data.hasNextPage,
+                                isLoading = false,
+                                isRefreshing = false,
+                                isLoadingMore = false,
+                                error = null
+                            )
+                        }
+                    }
+                    is MangaResult.Error -> {
+                        _uiState.update {
+                            it.copy(
+                                isLoading = false,
+                                isRefreshing = false,
+                                isLoadingMore = false,
+                                error = if (reset || it.items.isEmpty()) result.message else null
+                            )
+                        }
                     }
                 }
-                _uiState.update {
-                    val combined = if (reset) filtered else (it.items + filtered)
-                    it.copy(
-                        items = combined.distinctBy { m -> m.id },
-                        page = page,
-                        hasNext = result.data.hasNextPage,
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        error = null
-                    )
-                }
             }
-            is MangaResult.Error -> {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        isRefreshing = false,
-                        isLoadingMore = false,
-                        error = if (reset || it.items.isEmpty()) result.message else null
-                    )
-                }
-            }
-        }
     }
 }
 

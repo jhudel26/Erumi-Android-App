@@ -18,6 +18,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -32,6 +33,7 @@ data class MangaHomeUiState(
     val newReleases: List<Manga> = emptyList(),
     val library: List<MangaLibraryItem> = emptyList(),
     val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
     val isOffline: Boolean = false,
     val error: String? = null,
     val isFirstLoad: Boolean = true
@@ -77,20 +79,33 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
-    fun refresh() {
+    fun refresh(isPull: Boolean = false) {
         if (!isOnline() && _uiState.value.popular.isEmpty()) {
-            _uiState.update { it.copy(isOffline = true, isLoading = false, error = null) }
+            _uiState.update { it.copy(isOffline = true, isLoading = false, isRefreshing = false, error = null) }
             return
         }
 
         refreshJob?.cancel()
         refreshJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, error = null, isOffline = false) }
+            _uiState.update {
+                it.copy(
+                    isLoading = it.popular.isEmpty(),
+                    isRefreshing = isPull,
+                    error = null,
+                    isOffline = false
+                )
+            }
             val (popular, latest, newest) = try {
                 coroutineScope {
-                    val p = async { repo.getPopular(1) }
-                    val l = async { repo.getLatest(1) }
-                    val n = async { repo.browse(1, com.erumi.nativeapp.manga.domain.models.MangaSortOption.RECENTLY_ADDED) }
+                    // firstSuccessOrTerminalError() returns the FIRST Success snapshot
+                    // (fast source wins), or the terminal Error if every source failed.
+                    val p = async { repo.getPopularProgressive(1).firstSuccessOrTerminalError() }
+                    val l = async { repo.getLatestProgressive(1).firstSuccessOrTerminalError() }
+                    val n = async {
+                        repo.browseProgressive(
+                            1, com.erumi.nativeapp.manga.domain.models.MangaSortOption.RECENTLY_ADDED
+                        ).firstSuccessOrTerminalError()
+                    }
                     Triple(p.await(), l.await(), n.await())
                 }
             } catch (e: CancellationException) {
@@ -107,12 +122,12 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
 
             val offline = !isOnline() && popularItems.isEmpty() && latestItems.isEmpty() && newItems.isEmpty()
             if (offline) {
-                _uiState.update { it.copy(isOffline = true, isLoading = false, error = null) }
+                _uiState.update { it.copy(isOffline = true, isLoading = false, isRefreshing = false, error = null) }
                 return@launch
             }
 
             if (popularItems.isEmpty() && latestItems.isEmpty() && newItems.isEmpty() && error != null) {
-                _uiState.update { it.copy(isLoading = false, error = error, isOffline = false) }
+                _uiState.update { it.copy(isLoading = false, isRefreshing = false, error = error, isOffline = false) }
                 return@launch
             }
 
@@ -140,6 +155,7 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
                     recommended = recommendedPool,
                     newReleases = newItems,
                     isLoading = false,
+                    isRefreshing = false,
                     isOffline = false,
                     error = null,
                     isFirstLoad = false
@@ -147,6 +163,8 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
             }
         }
     }
+
+    fun pullToRefresh() = refresh(isPull = true)
 
     fun openReadNow(
         manga: Manga,
@@ -208,3 +226,10 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 }
+
+/**
+ * Returns the first Success snapshot a progressive aggregation emits (the fastest
+ * source wins), or the terminal Error when every source failed.
+ */
+private suspend fun <T> kotlinx.coroutines.flow.Flow<MangaResult<T>>.firstSuccessOrTerminalError(): MangaResult<T>? =
+    firstOrNull { it is MangaResult.Success || it is MangaResult.Error }

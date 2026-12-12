@@ -231,7 +231,7 @@ fun MangaHeroCarousel(
             val hasInitial = !manga.coverUrl.isNullOrBlank()
             loadingStates[manga.id] = !hasInitial
             launch {
-                val resolved = imageResolver.resolveBannerUrl(manga) ?: imageResolver.resolvePosterUrl(manga)
+                val resolved = imageResolver.resolvePosterUrl(manga)
                 if (!resolved.isNullOrBlank()) {
                     resolvedImages[manga.id] = resolved
                 }

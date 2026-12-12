@@ -113,7 +113,7 @@ fun HomeScreen(
     val animeState by viewModel.uiState.collectAsState()
     val mangaState by mangaViewModel.uiState.collectAsState()
 
-    val isRefreshing = animeState.isRefreshing || (mangaState.isLoading && mangaState.popular.isNotEmpty())
+    val isRefreshing = animeState.isRefreshing || mangaState.isRefreshing
     val bothOffline = animeState.isOffline && mangaState.isOffline &&
         animeState.latestReleases.isEmpty() && mangaState.popular.isEmpty()
     val initialLoading = animeState.isLoading && animeState.latestReleases.isEmpty() &&
@@ -135,7 +135,7 @@ fun HomeScreen(
             isRefreshing = isRefreshing,
             onRefresh = {
                 viewModel.refresh()
-                mangaViewModel.refresh()
+                mangaViewModel.pullToRefresh()
             },
             modifier = Modifier.fillMaxSize()
         ) {
