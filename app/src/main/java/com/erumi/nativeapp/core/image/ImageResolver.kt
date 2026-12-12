@@ -333,10 +333,6 @@ class ImageResolver(private val context: Context) {
         }
     }
 
-    suspend fun resolveBannerUrl(_manga: Manga): String? = withContext(Dispatchers.IO) {
-        null
-    }
-
     companion object {
         @Volatile
         private var instance: ImageResolver? = null
