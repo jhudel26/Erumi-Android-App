@@ -1,20 +1,16 @@
 {
-  "versionCode": 13,
-  "versionName": "2.0.2",
-  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.2.apk",
-  "sha256": "3a53a3b80397d01d254e26291daa578009a38f257b5e74f7135bc13371414e69",
+  "versionCode": 14,
+  "versionName": "2.0.3",
+  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.3.apk",
+  "sha256": "7ae74c4f151f04d437b558e37e138a7042c7dc74784227ea7f0fad90d38cb877",
   "mandatory": false,
   "minimumSupportedVersion": 5,
   "releaseNotes": [
-    "Fixed FlameComics source - chapters and pages now load correctly",
-    "Improved search accuracy across all manga/manhua sources",
-    "Fixed FlameComics search pagination and genre browsing",
-    "Removed manhua terms from weak words for better search relevance",
-    "Updated token-based similarity for accurate title matching",
-    "Added REQUEST_INSTALL_PACKAGES permission for Android 8+ auto-updater",
-    "Added v2.0.1 install permission error handling with manual update guide",
-    "Code quality fixes and optimizations"
+    "Much faster All-Sources loading - results appear as each source responds",
+    "Fixed UI freeze when opening manga details in All Sources mode",
+    "Fixed loading spinner appearing on app startup",
+    "Smaller APK size with resource shrinking enabled"
   ],
-  "publishedAt": "2026-12-12T06:00:00Z",
-  "fileSizeBytes": 13197165
+  "publishedAt": "2026-12-12T14:30:00Z",
+  "fileSizeBytes": 13076722
 }
