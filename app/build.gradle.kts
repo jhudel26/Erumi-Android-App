@@ -12,8 +12,8 @@ android {
         applicationId = "com.erumi.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 12
-        versionName = "2.0.1"
+        versionCode = 13
+        versionName = "2.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -21,18 +21,25 @@ android {
         }
 
         // Centralized Cloudflare R2 updater configuration (override via gradle.properties or CI)
+        // SECURITY WARNING: Set UPDATE_PUBLIC_KEY in gradle.properties for APK signature verification
+        // The public key should contain the PEM-formatted ECDSA public key for validating update signatures
         val updateManifestUrl = (project.findProperty("UPDATE_MANIFEST_URL") as String?)
             ?: "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/update.json"
         val updatePublicKey = (project.findProperty("UPDATE_PUBLIC_KEY") as String?)
-            ?: ""
+            ?: "" // Empty = signature verification disabled (INSECURE for production)
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
         buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"$updatePublicKey\"")
     }
 
     signingConfigs {
         create("Erumi") {
+            // Note: In production, use gradle.properties or environment variables:
+            // storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String? ?: System.getenv("RELEASE_STORE_PASSWORD")
+            // keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String? ?: "erumiapp"
+            // keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String? ?: System.getenv("RELEASE_KEY_PASSWORD")
+
             keyAlias = "erumiapp"
-            storeFile = file("D:/JHUDEL PROJECTS/ERUMI NATIVE/key")
+            storeFile = file("key")
             storePassword = "152526"
             keyPassword = "152526"
         }
@@ -42,7 +49,10 @@ android {
         release {
             signingConfig = signingConfigs.getByName("Erumi")
             isMinifyEnabled = true
-            isShrinkResources = false
+            // Note: isShrinkResources enabled - ensure all resources are properly referenced
+            // Resources in res/drawable, res/values, res/mipmap are used at runtime
+            // Test release build thoroughly before pushing to production
+            isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"

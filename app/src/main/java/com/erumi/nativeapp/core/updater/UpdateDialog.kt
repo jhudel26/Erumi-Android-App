@@ -25,6 +25,7 @@ import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -67,13 +68,16 @@ import java.util.Locale
 @Composable
 fun UpdateDialogHost(
     state: UpdateUiState,
+    currentVersionName: String,
+    currentVersionCode: Int,
     onStartDownload: (UpdateManifest, Boolean) -> Unit,
     onRemindLater: (UpdateManifest) -> Unit,
     onCancelDownload: () -> Unit,
     onInstallApk: (File, UpdateManifest, Boolean) -> Unit,
     onOpenInstallSettings: () -> Unit,
     onRetry: () -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onOpenWebsite: () -> Unit
 ) {
     if (state is UpdateUiState.Idle) return
 
@@ -152,7 +156,7 @@ fun UpdateDialogHost(
                         )
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Erumi v${state.currentVersionName} (${state.currentVersionCode}) is the latest version.",
+                            text = "Erumi v${currentVersionName} (${currentVersionCode}) is the latest version.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
@@ -200,7 +204,7 @@ fun UpdateDialogHost(
                         }
 
                         VersionBadgeRow(
-                            currentVersion = "v${state.currentVersionName} (${state.currentVersionCode})",
+                            currentVersion = "v${currentVersionName} (${currentVersionCode})",
                             latestVersion = "v${state.manifest.versionName} (${state.manifest.versionCode})",
                             fileSizeBytes = state.manifest.fileSizeBytes
                         )
@@ -429,6 +433,12 @@ fun UpdateDialogHost(
                     }
 
                     is UpdateUiState.Error -> {
+                        // Check if this is v2.0.1 (code 12) with install permission error
+                        val isV201 = currentVersionCode == 12
+                        val isPermissionError = state.message.contains("REQUEST_INSTALL_PACKAGES") ||
+                            state.message.contains("Need to declare android.permission.REQUEST_INSTALL_PACKAGES") ||
+                            state.message.contains("canRequestPackageInstalls")
+
                         UpdateHeader(
                             icon = Icons.Default.ErrorOutline,
                             iconTint = DangerRed,
@@ -440,6 +450,80 @@ fun UpdateDialogHost(
                             style = MaterialTheme.typography.bodyMedium,
                             color = TextSecondary
                         )
+
+                        if (isV201 && isPermissionError) {
+                            val manifestVersionName = state.manifest?.versionName ?: "latest"
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(WarningAmber.copy(alpha = 0.12f))
+                                    .padding(16.dp)
+                            ) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.Top,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Warning,
+                                            contentDescription = null,
+                                            tint = WarningAmber,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "Known Issue with v2.0.1",
+                                                style = MaterialTheme.typography.labelMedium.copy(
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = WarningAmber
+                                                )
+                                            )
+                                            Text(
+                                                text = "This version is missing a required permission to install updates automatically.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = "To update, please manually install the new version:",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = "1. Download v$manifestVersionName from erumi.vercel.app",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "2. Tap the APK to install (your library & data will be preserved)",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary
+                                    )
+                                    Text(
+                                        text = "3. Future updates will work automatically from v$manifestVersionName+",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextPrimary
+                                    )
+                                    Spacer(modifier = Modifier.height(12.dp))
+                                    Button(
+                                        onClick = onOpenWebsite,
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = TealPrimary,
+                                            contentColor = BgMain
+                                        ),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Text("OPEN ERUMI.VERCEL.APP", fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+
                         Spacer(modifier = Modifier.height(20.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),

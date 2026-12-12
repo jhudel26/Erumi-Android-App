@@ -1,8 +1,8 @@
 {
-  "versionCode": 12,
-  "versionName": "2.0.1",
-  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.1.apk",
-  "sha256": "ce2c8203dec62362a14bdde69e172bd199365f51f847da2ac36c68510e7ef72e",
+  "versionCode": 13,
+  "versionName": "2.0.2",
+  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.0.2.apk",
+  "sha256": "3a53a3b80397d01d254e26291daa578009a38f257b5e74f7135bc13371414e69",
   "mandatory": false,
   "minimumSupportedVersion": 5,
   "releaseNotes": [
@@ -11,8 +11,10 @@
     "Fixed FlameComics search pagination and genre browsing",
     "Removed manhua terms from weak words for better search relevance",
     "Updated token-based similarity for accurate title matching",
+    "Added REQUEST_INSTALL_PACKAGES permission for Android 8+ auto-updater",
+    "Added v2.0.1 install permission error handling with manual update guide",
     "Code quality fixes and optimizations"
   ],
   "publishedAt": "2026-12-12T06:00:00Z",
-  "fileSizeBytes": 13195469
+  "fileSizeBytes": 13197165
 }

@@ -164,25 +164,27 @@ class MangaSearchViewModel(application: Application) : AndroidViewModel(applicat
                 )
             }
         }
-        when (val result = repo.search(trimmed, page)) {
-            is MangaResult.Success -> _uiState.update {
-                val combined = if (reset) result.data.items else (it.results + result.data.items)
-                it.copy(
-                    results = combined.distinctBy { m -> m.id },
-                    page = page,
-                    hasNext = result.data.hasNextPage,
-                    isLoading = false,
-                    isLoadingMore = false,
-                    error = null
-                )
-            }
-            is MangaResult.Error -> _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    isLoadingMore = false,
-                    error = if (reset || it.results.isEmpty()) result.message else null,
-                    results = if (reset) emptyList() else it.results
-                )
+        repo.searchProgressive(trimmed, page).collect { result ->
+            when (result) {
+                is MangaResult.Success -> _uiState.update {
+                    val combined = if (reset) result.data.items else (it.results + result.data.items)
+                    it.copy(
+                        results = combined.distinctBy { m -> m.id },
+                        page = page,
+                        hasNext = result.data.hasNextPage,
+                        isLoading = false,
+                        isLoadingMore = false,
+                        error = null
+                    )
+                }
+                is MangaResult.Error -> _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        isLoadingMore = false,
+                        error = if (reset || it.results.isEmpty()) result.message else null,
+                        results = if (reset) emptyList() else it.results
+                    )
+                }
             }
         }
     }
