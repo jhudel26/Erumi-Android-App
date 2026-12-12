@@ -233,12 +233,31 @@ class UpdateManager private constructor(context: Context) {
     }
 
     fun installVerifiedApk(apkFile: File, manifest: UpdateManifest, isMandatory: Boolean) {
+        Log.d(UpdateConfig.TAG, "installVerifiedApk: apkFile=${apkFile.absolutePath}, exists=${apkFile.exists()}, length=${apkFile.length()}")
+
+        // Ensure file still exists before attempting install
+        if (!apkFile.exists() || apkFile.length() <= 0L) {
+            Log.e(UpdateConfig.TAG, "installVerifiedApk: APK file missing or empty before install")
+            _uiState.value = UpdateUiState.Error(
+                message = "APK file was deleted or corrupted. Please re-download.",
+                isMandatory = isMandatory,
+                canRetry = true,
+                manifest = manifest
+            )
+            return
+        }
+
         when (val launchResult = installer.launchInstall(apkFile)) {
-            InstallLaunchResult.Launched -> Unit
+            InstallLaunchResult.Launched -> {
+                Log.d(UpdateConfig.TAG, "installVerifiedApk: Install launched successfully")
+                Unit
+            }
             InstallLaunchResult.PermissionRequired -> {
+                Log.w(UpdateConfig.TAG, "installVerifiedApk: Permission required")
                 _uiState.value = UpdateUiState.PermissionRequired(manifest, isMandatory, apkFile)
             }
             is InstallLaunchResult.Error -> {
+                Log.e(UpdateConfig.TAG, "installVerifiedApk: Launch error - ${launchResult.message}")
                 _uiState.value = UpdateUiState.Error(
                     message = launchResult.message,
                     isMandatory = isMandatory,

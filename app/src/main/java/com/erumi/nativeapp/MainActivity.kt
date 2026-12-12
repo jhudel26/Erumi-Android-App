@@ -28,6 +28,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.erumi.nativeapp.core.common.Constants
+import android.net.Uri
 import com.erumi.nativeapp.core.updater.UpdateDialogHost
 import com.erumi.nativeapp.core.updater.UpdateManager
 import com.erumi.nativeapp.manga.data.local.ExperiencePreferences
@@ -155,6 +156,8 @@ class MainActivity : ComponentActivity() {
                     if (!showBrandedSplash) {
                         UpdateDialogHost(
                             state = updateState,
+                            currentVersionName = BuildConfig.VERSION_NAME,
+                            currentVersionCode = BuildConfig.VERSION_CODE,
                             onStartDownload = { manifest, isMandatory ->
                                 updateManager.startDownload(manifest, isMandatory)
                             },
@@ -177,6 +180,11 @@ class MainActivity : ComponentActivity() {
                             },
                             onDismiss = {
                                 updateManager.dismissDialog()
+                            },
+                            onOpenWebsite = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://erumi.vercel.app/"))
+                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent)
                             }
                         )
                     }

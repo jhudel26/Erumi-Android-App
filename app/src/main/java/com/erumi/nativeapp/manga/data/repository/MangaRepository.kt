@@ -31,6 +31,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 class MangaRepository(
@@ -39,6 +40,10 @@ class MangaRepository(
     private val preferences: MangaPreferencesDataStore = MangaPreferencesDataStore(context)
 ) {
     private val db = MangaDatabase.getInstance(context)
+
+    private companion object {
+        const val SOURCE_TIMEOUT_MS = 6_000L
+    }
 
     suspend fun activeSourceId(): String = preferences.activeSourceId.first()
 
@@ -104,6 +109,93 @@ class MangaRepository(
         } else {
             source().browse(page, sort, genre, status).alsoCacheList()
         }
+
+    /**
+     * Progressive "All Sources" browse: emits a merged snapshot as soon as the first
+     * source responds, then re-emits an updated merge each time another source
+     * completes. Single-source mode emits exactly one terminal snapshot.
+     */
+    fun browseProgressive(
+        page: Int,
+        sort: MangaSortOption,
+        genre: String? = null,
+        status: String? = null,
+        searchQuery: String? = null
+    ): Flow<MangaResult<MangaPagedResult>> =
+        aggregateSourcesProgressive(searchQuery) { it.browse(page, sort, genre, status) }
+
+    fun getPopularProgressive(page: Int): Flow<MangaResult<MangaPagedResult>> =
+        aggregateSourcesProgressive { it.getPopular(page) }
+
+    fun getLatestProgressive(page: Int): Flow<MangaResult<MangaPagedResult>> =
+        aggregateSourcesProgressive { it.getLatest(page) }
+
+    fun searchProgressive(query: String, page: Int): Flow<MangaResult<MangaPagedResult>> =
+        aggregateSourcesProgressive(searchQuery = query) { src ->
+            if (src === sourceManager.getAllSources().firstOrNull() && query.isNotBlank()) {
+                // Record search history once per aggregation (guarded by first source),
+                // keeping parity with the non-progressive search() path.
+                db.searchHistoryDao().upsert(
+                    MangaSearchHistoryEntity(query.trim(), System.currentTimeMillis())
+                )
+            }
+            src.search(query, page)
+        }
+
+    private fun aggregateSourcesProgressive(
+        searchQuery: String? = null,
+        fetch: suspend (MangaSource) -> MangaResult<MangaPagedResult>
+    ): Flow<MangaResult<MangaPagedResult>> = kotlinx.coroutines.flow.channelFlow {
+        if (!isAutoMode()) {
+            send(fetch(source()).alsoCacheList())
+            return@channelFlow
+        }
+
+        val sources = sourceManager.getAllSources()
+        val results = java.util.Collections.synchronizedList(
+            mutableListOf<Pair<MangaSource, MangaResult<MangaPagedResult>>>()
+        )
+
+        coroutineScope {
+            sources.forEach { src ->
+                launch {
+                    val res = runCatching {
+                        withTimeoutOrNull(SOURCE_TIMEOUT_MS) { fetch(src) }
+                    }.getOrNull() ?: MangaResult.Error("Source timed out: ${src.info.name}")
+
+                    if (res is MangaResult.Success && res.data.items.isNotEmpty()) {
+                        res.alsoCacheList()
+                    }
+
+                    results.add(src to res)
+
+                    val successes = results.mapNotNull { (s, r) ->
+                        (r as? MangaResult.Success)?.let { s to it.data }
+                    }
+                    if (successes.isEmpty()) {
+                        // Hold back errors until the first source with results arrives,
+                        // or all sources have failed.
+                        if (results.size == sources.size) {
+                            val firstError = results
+                                .mapNotNull { (_, r) -> (r as? MangaResult.Error)?.message }
+                                .firstOrNull()
+                            send(MangaResult.Error(firstError ?: "All manga sources failed to load"))
+                        }
+                        return@launch
+                    }
+
+                    val hasNextPage = successes.any { it.second.hasNextPage }
+                    val snapshot = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                        mergeAndRankCatalog(
+                            successes.map { (s, paged) -> s to paged.items },
+                            searchQuery
+                        )
+                    }
+                    send(MangaResult.Success(MangaPagedResult(items = snapshot, hasNextPage = hasNextPage)))
+                }
+            }
+        }
+    }
 
     suspend fun getGenres(): List<String> =
         if (isAutoMode()) {
@@ -264,7 +356,7 @@ class MangaRepository(
         val sources = sourceManager.getAllSources()
         val results = sources.map { src ->
             async {
-                val res = withTimeoutOrNull(9_000L) { fetch(src) }
+                val res = withTimeoutOrNull(SOURCE_TIMEOUT_MS) { fetch(src) }
                 src to res
             }
         }.awaitAll()
@@ -278,7 +370,11 @@ class MangaRepository(
         }
 
         val hasNextPage = successes.any { it.second.hasNextPage }
-        val merged = mergeAndRankCatalog(successes.map { it.first to it.second.items }, searchQuery)
+        // Heavy fuzzy clustering/ranking — keep off the main thread so the UI
+        // never janks while "All Sources" merges results from 6+ scrapers.
+        val merged = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            mergeAndRankCatalog(successes.map { it.first to it.second.items }, searchQuery)
+        }
         MangaResult.Success(MangaPagedResult(items = merged, hasNextPage = hasNextPage))
     }
 
@@ -367,7 +463,7 @@ class MangaRepository(
             .sortedByDescending { sourceManager.sourcePriority(it.info.id) }
 
         val matches = candidates.map { src ->
-            async {
+            async(kotlinx.coroutines.Dispatchers.Default) {
                 val res = withTimeoutOrNull(7_000L) { src.search(mangaTitle, 1) } as? MangaResult.Success
                 val best = res?.data?.items
                     ?.filter { FuzzyMatcher.isValidTitleMatch(mangaTitle, it.title) }
@@ -399,7 +495,7 @@ class MangaRepository(
             .sortedByDescending { sourceManager.sourcePriority(it.info.id) }
 
         val matches = candidates.map { src ->
-            async {
+            async(kotlinx.coroutines.Dispatchers.Default) {
                 val res = withTimeoutOrNull(7_000L) { src.search(mangaEntity.title, 1) } as? MangaResult.Success
                 val best = res?.data?.items
                     ?.filter { FuzzyMatcher.isValidTitleMatch(mangaEntity.title, it.title) }
