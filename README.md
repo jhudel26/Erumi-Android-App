@@ -1,8 +1,9 @@
 <div align="center">
 
-<img src="app/src/main/res/drawable/ic_brand_mark.png" alt="Erumi Native Logo" width="160" />
+<img width="192" height="192" alt="appicon" src="https://github.com/user-attachments/assets/713a30cd-b1b9-4da0-b4a2-cd0df6db0fe3" />
 
-# ERUMI NATIVE
+
+# ERUMI ANDROID
 
 **Unified Native Android App for Anime Streaming and Manhua / Manga Reading**
 
