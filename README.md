@@ -1,6 +1,7 @@
 <div align="center">
 
-<img width="768" height="500" alt="fullbodybranding" src="https://github.com/user-attachments/assets/102a74cb-8783-4fec-a79c-1b4488c39a16" />
+<img width="512" height="512" alt="appicon" src="https://github.com/user-attachments/assets/713a30cd-b1b9-4da0-b4a2-cd0df6db0fe3" />
+
 
 # ERUMI NATIVE
 
