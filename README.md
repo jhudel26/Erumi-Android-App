@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="app/src/main/res/drawable/erumi_logo.png" alt="Erumi Native Logo" width="160" />
+<img width="768" height="1377" alt="fullbodybranding" src="https://github.com/user-attachments/assets/102a74cb-8783-4fec-a79c-1b4488c39a16" />
 
 # ERUMI NATIVE
 
