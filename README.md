@@ -3,7 +3,7 @@
 <img width="192" height="192" alt="appicon" src="https://github.com/user-attachments/assets/713a30cd-b1b9-4da0-b4a2-cd0df6db0fe3" />
 
 
-# ERUMI NATIVE
+# ERUMI ANDROID
 
 **Standalone Native Android App for Anime Streaming and Manga/Manhua Reading**
 
