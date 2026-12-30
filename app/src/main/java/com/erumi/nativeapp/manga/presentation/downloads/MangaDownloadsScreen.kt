@@ -206,6 +206,13 @@ class MangaDownloadsViewModel(application: Application) : AndroidViewModel(appli
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val readChapterKeys = repo.observeReadChapterKeys()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptySet<String>() to emptySet<String>())
+
+    val readingProgressByManga = repo.observeContinueReading()
+        .map { list -> list.associateBy { it.mangaId } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyMap())
+
     suspend fun storageBytes(): Long = withContext(Dispatchers.IO) {
         manager.storageUsageBytes()
     }

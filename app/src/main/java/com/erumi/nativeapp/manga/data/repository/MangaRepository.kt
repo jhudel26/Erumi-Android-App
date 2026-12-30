@@ -633,6 +633,13 @@ class MangaRepository(
     fun observeContinueReading(): Flow<List<MangaReadingProgress>> =
         db.progressDao().observeAll().map { list -> list.map { it.toDomain() } }
 
+    fun observeReadChapterKeys(): Flow<Pair<Set<String>, Set<String>>> =
+        db.chapterDao().observeAllRead().map { list ->
+            val ids = list.map { it.id }.toSet()
+            val urls = list.map { it.url.trim().substringBefore('#').trimEnd('/') }.filter { it.isNotBlank() }.toSet()
+            ids to urls
+        }
+
     fun observeLibrary(): Flow<List<MangaLibraryItem>> =
         db.libraryDao().observeAll().map { list -> list.map { it.toDomain() } }
 
@@ -706,6 +713,9 @@ class MangaRepository(
             )
         )
         db.chapterDao().markRead(progress.chapterId)
+        if (progress.chapterUrl.isNotBlank()) {
+            db.chapterDao().markReadByUrl(progress.chapterUrl.trim().substringBefore('#'))
+        }
         db.historyDao().upsert(
             MangaHistoryEntity(
                 mangaId = progress.mangaId,
