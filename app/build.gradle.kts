@@ -1,8 +1,22 @@
-﻿plugins {
+﻿import java.util.Properties
+
+plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.kotlin.kapt)
 }
+
+val keystoreProperties = Properties().apply {
+    val file = rootProject.file("keystore.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
+}
+
+fun secretProperty(name: String, vararg envNames: String): String? =
+    (project.findProperty(name) as String?)?.takeIf { it.isNotBlank() }
+        ?: keystoreProperties.getProperty(name)?.takeIf { it.isNotBlank() }
+        ?: envNames.firstNotNullOfOrNull { System.getenv(it)?.takeIf { v -> v.isNotBlank() } }
 
 android {
     namespace = "com.erumi.nativeapp"
@@ -12,42 +26,57 @@ android {
         applicationId = "com.erumi.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 14
-        versionName = "2.0.3"
+        versionCode = 15
+        versionName = "2.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
             useSupportLibrary = true
         }
 
-        // Centralized Cloudflare R2 updater configuration (override via gradle.properties or CI)
-        // SECURITY WARNING: Set UPDATE_PUBLIC_KEY in gradle.properties for APK signature verification
-        // The public key should contain the PEM-formatted ECDSA public key for validating update signatures
-        val updateManifestUrl = (project.findProperty("UPDATE_MANIFEST_URL") as String?)
+        // Centralized Cloudflare R2 updater configuration (override via keystore.properties, -P flags, or CI)
+        // Set UPDATE_PUBLIC_KEY (Base64 X.509 ECDSA P-256 public key or PEM) ONLY once update.json on R2 includes a matching "signature".
+        val updateManifestUrl = secretProperty("UPDATE_MANIFEST_URL", "UPDATE_MANIFEST_URL")
             ?: "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/update.json"
-        val updatePublicKey = (project.findProperty("UPDATE_PUBLIC_KEY") as String?)
-            ?: "" // Empty = signature verification disabled (INSECURE for production)
+        val updatePublicKey = secretProperty("UPDATE_PUBLIC_KEY", "UPDATE_PUBLIC_KEY")
+            .orEmpty()
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "")
+            .replace("\n", "\\n")
         buildConfigField("String", "UPDATE_MANIFEST_URL", "\"$updateManifestUrl\"")
         buildConfigField("String", "UPDATE_PUBLIC_KEY", "\"$updatePublicKey\"")
     }
 
     signingConfigs {
         create("Erumi") {
-            // Note: In production, use gradle.properties or environment variables:
-            // storePassword = project.findProperty("RELEASE_STORE_PASSWORD") as String? ?: System.getenv("RELEASE_STORE_PASSWORD")
-            // keyAlias = project.findProperty("RELEASE_KEY_ALIAS") as String? ?: "erumiapp"
-            // keyPassword = project.findProperty("RELEASE_KEY_PASSWORD") as String? ?: System.getenv("RELEASE_KEY_PASSWORD")
+            val envStoreFile = secretProperty("RELEASE_STORE_FILE", "RELEASE_STORE_FILE")
+            val candidateStore = when {
+                !envStoreFile.isNullOrBlank() -> rootProject.file(envStoreFile)
+                rootProject.file("release-keystore.jks").exists() -> rootProject.file("release-keystore.jks")
+                else -> rootProject.file("key")
+            }
+            val envStorePassword = secretProperty("RELEASE_STORE_PASSWORD", "RELEASE_STORE_PASSWORD", "KEYSTORE_PASSWORD")
+            val envKeyAlias = secretProperty("RELEASE_KEY_ALIAS", "RELEASE_KEY_ALIAS", "KEY_ALIAS")
+            val envKeyPassword = secretProperty("RELEASE_KEY_PASSWORD", "RELEASE_KEY_PASSWORD", "KEY_PASSWORD")
 
-            keyAlias = "erumiapp"
-            storeFile = rootProject.file("key")
-            storePassword = "152526"
-            keyPassword = "152526"
+            if (candidateStore.exists() && !envStorePassword.isNullOrBlank() &&
+                !envKeyAlias.isNullOrBlank() && !envKeyPassword.isNullOrBlank()
+            ) {
+                storeFile = candidateStore
+                storePassword = envStorePassword
+                keyAlias = envKeyAlias
+                keyPassword = envKeyPassword
+            }
         }
     }
 
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("Erumi")
+            val erumiSigning = signingConfigs.getByName("Erumi")
+            if (erumiSigning.storeFile != null) {
+                signingConfig = erumiSigning
+            }
             isMinifyEnabled = true
             // Note: isShrinkResources enabled - ensure all resources are properly referenced
             // Resources in res/drawable, res/values, res/mipmap are used at runtime
@@ -94,6 +123,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.activity.compose)
@@ -136,6 +166,9 @@ dependencies {
 
     // Coroutines
     implementation(libs.coroutines.android)
+
+    // QR Code Scanner (Google Play Services — no camera permission required)
+    implementation(libs.play.services.code.scanner)
 
     // Unit Testing
     testImplementation(libs.junit)

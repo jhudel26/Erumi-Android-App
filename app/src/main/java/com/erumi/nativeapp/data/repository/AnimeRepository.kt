@@ -1,6 +1,7 @@
 ﻿package com.erumi.nativeapp.data.repository
 
 import android.content.Context
+import android.os.SystemClock
 import com.erumi.nativeapp.core.common.Resource
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.domain.model.Episode
@@ -14,6 +15,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicLong
 
 class AnimeRepository(
     private val context: Context,
@@ -25,27 +27,33 @@ class AnimeRepository(
         const val HOME_CACHE_TTL_MS = 5 * 60 * 1000L
     }
 
-    private data class CachedList(val items: List<Anime>, val fetchedAt: Long)
+    private data class CachedList(val items: List<Anime>, val fetchedAt: Long, val generation: Long)
 
+    private val cacheGeneration = AtomicLong(0L)
     @Volatile private var cachedTrending: CachedList? = null
     @Volatile private var cachedLatest: CachedList? = null
     @Volatile private var cachedPopular: CachedList? = null
 
+    private fun nowMs(): Long = SystemClock.elapsedRealtime()
+
     fun getTrendingFlow(limit: Int = 18): Flow<Resource<List<Anime>>> = flow {
         val snap = cachedTrending
-        if (snap != null && snap.items.isNotEmpty() && System.currentTimeMillis() - snap.fetchedAt < HOME_CACHE_TTL_MS) {
+        if (snap != null && snap.items.size >= limit && nowMs() - snap.fetchedAt < HOME_CACHE_TTL_MS) {
             emit(Resource.Success(snap.items.take(limit)))
             return@flow
         }
+        val gen = cacheGeneration.get()
         emit(Resource.Loading(snap?.items?.take(limit)))
         try {
             var res = allAnimeSource.getPopular(limit)
             if (res.isEmpty()) {
-                res = aniListSource.getLatest(limit)
+                res = aniListSource.fetchCatalog(sortBy = "TRENDING_DESC", limit = limit)
             }
             if (res.isNotEmpty()) {
-                cachedTrending = CachedList(res, System.currentTimeMillis())
-                emit(Resource.Success(res))
+                if (cacheGeneration.get() == gen && (cachedTrending == null || res.size >= cachedTrending!!.items.size)) {
+                    cachedTrending = CachedList(res, nowMs(), gen)
+                }
+                emit(Resource.Success(res.take(limit)))
             } else if (snap != null && snap.items.isNotEmpty()) {
                 emit(Resource.Success(snap.items.take(limit)))
             } else {
@@ -54,16 +62,17 @@ class AnimeRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emit(Resource.Error(e.message ?: "Failed to load trending anime.", snap?.items))
+            emit(Resource.Error(e.message ?: "Failed to load trending anime.", snap?.items?.take(limit)))
         }
     }.flowOn(Dispatchers.IO)
 
     fun getLatestFlow(limit: Int = 20): Flow<Resource<List<Anime>>> = flow {
         val snap = cachedLatest
-        if (snap != null && snap.items.isNotEmpty() && System.currentTimeMillis() - snap.fetchedAt < HOME_CACHE_TTL_MS) {
+        if (snap != null && snap.items.size >= limit && nowMs() - snap.fetchedAt < HOME_CACHE_TTL_MS) {
             emit(Resource.Success(snap.items.take(limit)))
             return@flow
         }
+        val gen = cacheGeneration.get()
         emit(Resource.Loading(snap?.items?.take(limit)))
         try {
             var res = allAnimeSource.getLatest(limit)
@@ -71,8 +80,10 @@ class AnimeRepository(
                 res = aniListSource.getLatest(limit)
             }
             if (res.isNotEmpty()) {
-                cachedLatest = CachedList(res, System.currentTimeMillis())
-                emit(Resource.Success(res))
+                if (cacheGeneration.get() == gen && (cachedLatest == null || res.size >= cachedLatest!!.items.size)) {
+                    cachedLatest = CachedList(res, nowMs(), gen)
+                }
+                emit(Resource.Success(res.take(limit)))
             } else if (snap != null && snap.items.isNotEmpty()) {
                 emit(Resource.Success(snap.items.take(limit)))
             } else {
@@ -81,16 +92,17 @@ class AnimeRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emit(Resource.Error(e.message ?: "Failed to load latest anime.", snap?.items))
+            emit(Resource.Error(e.message ?: "Failed to load latest anime.", snap?.items?.take(limit)))
         }
     }.flowOn(Dispatchers.IO)
 
     fun getPopularFlow(limit: Int = 40): Flow<Resource<List<Anime>>> = flow {
         val snap = cachedPopular
-        if (snap != null && snap.items.isNotEmpty() && System.currentTimeMillis() - snap.fetchedAt < HOME_CACHE_TTL_MS) {
+        if (snap != null && snap.items.size >= limit && nowMs() - snap.fetchedAt < HOME_CACHE_TTL_MS) {
             emit(Resource.Success(snap.items.take(limit)))
             return@flow
         }
+        val gen = cacheGeneration.get()
         emit(Resource.Loading(snap?.items?.take(limit)))
         try {
             var res = aniListSource.getPopular(limit)
@@ -98,8 +110,10 @@ class AnimeRepository(
                 res = allAnimeSource.getPopular(limit)
             }
             if (res.isNotEmpty()) {
-                cachedPopular = CachedList(res, System.currentTimeMillis())
-                emit(Resource.Success(res))
+                if (cacheGeneration.get() == gen && (cachedPopular == null || res.size >= cachedPopular!!.items.size)) {
+                    cachedPopular = CachedList(res, nowMs(), gen)
+                }
+                emit(Resource.Success(res.take(limit)))
             } else if (snap != null && snap.items.isNotEmpty()) {
                 emit(Resource.Success(snap.items.take(limit)))
             } else {
@@ -108,11 +122,12 @@ class AnimeRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            emit(Resource.Error(e.message ?: "Failed to load popular anime.", snap?.items))
+            emit(Resource.Error(e.message ?: "Failed to load popular anime.", snap?.items?.take(limit)))
         }
     }.flowOn(Dispatchers.IO)
 
     fun invalidateHomeCaches() {
+        cacheGeneration.incrementAndGet()
         cachedTrending = null
         cachedLatest = null
         cachedPopular = null
@@ -183,8 +198,12 @@ class AnimeRepository(
         aniListSource.fetchDetailedMetadata(title, year)
     }
 
-    suspend fun getEpisodes(animeTitle: String, totalEpisodes: Int? = null): List<Episode> = withContext(Dispatchers.IO) {
-        episodeResolver.getEpisodes(animeTitle, totalEpisodes)
+    suspend fun getEpisodes(
+        animeTitle: String,
+        totalEpisodes: Int? = null,
+        knownAliases: List<String> = emptyList()
+    ): List<Episode> = withContext(Dispatchers.IO) {
+        episodeResolver.getEpisodes(animeTitle, totalEpisodes, knownAliases)
     }
 
     suspend fun resolveStream(

@@ -2,6 +2,8 @@ package com.erumi.nativeapp.core.di
 
 import android.content.Context
 import com.erumi.nativeapp.core.datastore.UserPreferencesDataStore
+import com.erumi.nativeapp.core.sync.DesktopSyncManager
+import com.erumi.nativeapp.core.sync.SyncPreferences
 import com.erumi.nativeapp.data.repository.AnimeRepository
 import com.erumi.nativeapp.data.repository.UserLibraryRepository
 import com.erumi.nativeapp.engine.resolver.EpisodeResolver
@@ -64,7 +66,21 @@ class AppContainer(context: Context) {
         MangaRepository(
             context = appContext,
             sourceManager = mangaSourceManager,
-            preferences = mangaPreferencesDataStore
+            preferences = mangaPreferencesDataStore,
+            pendingReadUrlsProvider = { url -> desktopSyncManager.getPendingReadUrlsForManga(url) }
+        )
+    }
+
+    val syncPreferences: SyncPreferences by lazy {
+        SyncPreferences(appContext)
+    }
+
+    val desktopSyncManager: DesktopSyncManager by lazy {
+        DesktopSyncManager(
+            context = appContext,
+            preferences = syncPreferences,
+            sourceManager = mangaSourceManager,
+            gson = gson
         )
     }
 }

@@ -273,12 +273,15 @@ fun HomeScreen(
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    val uniquePopularAnime = remember(animeState.popularAnime) {
+                                        animeState.popularAnime.distinctBy { it.id.ifBlank { it.title } }
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         items(
-                                            items = animeState.popularAnime.distinctBy { it.id.ifBlank { it.title } },
+                                            items = uniquePopularAnime,
                                             key = { "ap_${it.id.ifBlank { it.title }}" }
                                         ) { anime ->
                                             MediaPosterCard(anime = anime, onClick = { onAnimeClick(anime) })
@@ -322,12 +325,15 @@ fun HomeScreen(
                                         )
                                     }
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    val uniqueLatestAnime = remember(animeState.latestReleases) {
+                                        animeState.latestReleases.distinctBy { it.id.ifBlank { it.title } }
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
                                         items(
-                                            items = animeState.latestReleases.distinctBy { it.id.ifBlank { it.title } },
+                                            items = uniqueLatestAnime,
                                             key = { "al_${it.id.ifBlank { it.title }}" }
                                         ) { anime ->
                                             MediaPosterCard(anime = anime, onClick = { onAnimeClick(anime) })

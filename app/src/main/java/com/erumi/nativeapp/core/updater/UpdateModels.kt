@@ -1,13 +1,14 @@
 package com.erumi.nativeapp.core.updater
 
 import com.google.gson.annotations.SerializedName
-import java.io.File
 import java.net.URI
 import java.security.KeyFactory
 import java.security.Signature
 import java.security.spec.X509EncodedKeySpec
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.util.Base64
+import java.util.Locale
 
 /**
  * Remote update manifest schema hosted on Cloudflare R2 (`android/update.json`).
@@ -67,13 +68,24 @@ object UpdateManifestValidator {
                 "minimumSupportedVersion (${manifest.minimumSupportedVersion}) exceeds versionCode (${manifest.versionCode})"
             )
         }
+        val fileSize = manifest.fileSizeBytes
+        if (fileSize != null && fileSize < 0L) {
+            return ManifestValidationResult.Invalid("Negative fileSizeBytes: $fileSize")
+        }
 
-        val uri = runCatching { URI(manifest.apkUrl.trim()) }.getOrNull()
+        val apkUrlTrimmed = manifest.apkUrl.trim()
+        val uri = runCatching { URI(apkUrlTrimmed) }.getOrNull()
             ?: return ManifestValidationResult.Invalid("Malformed apkUrl")
         if (!uri.scheme.equals("https", ignoreCase = true)) {
             return ManifestValidationResult.Invalid("apkUrl must use HTTPS")
         }
-        val host = uri.host?.lowercase().orEmpty()
+        if (!uri.rawUserInfo.isNullOrEmpty()) {
+            return ManifestValidationResult.Invalid("apkUrl must not contain userInfo")
+        }
+        if (uri.port != -1 && uri.port != 443) {
+            return ManifestValidationResult.Invalid("apkUrl must use default HTTPS port")
+        }
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
         if (allowedHosts.isEmpty() || host !in allowedHosts) {
             return ManifestValidationResult.Invalid("Untrusted APK host: $host")
         }
@@ -83,6 +95,7 @@ object UpdateManifestValidator {
         }
 
         val parsedTime = runCatching { Instant.parse(manifest.publishedAt.trim()) }.getOrNull()
+            ?: runCatching { OffsetDateTime.parse(manifest.publishedAt.trim()).toInstant() }.getOrNull()
         if (parsedTime == null) {
             return ManifestValidationResult.Invalid("Invalid ISO-8601 publishedAt timestamp")
         }
@@ -105,8 +118,12 @@ object UpdateManifestValidator {
         signatureBase64: String,
         publicKeyBase64: String
     ): Boolean = runCatching {
-        val keyBytes = Base64.getDecoder().decode(publicKeyBase64.trim())
-        val sigBytes = Base64.getDecoder().decode(signatureBase64.trim())
+        val cleanedKey = publicKeyBase64
+            .replace("-----BEGIN PUBLIC KEY-----", "")
+            .replace("-----END PUBLIC KEY-----", "")
+            .replace(Regex("\\s+"), "")
+        val keyBytes = Base64.getDecoder().decode(cleanedKey)
+        val sigBytes = Base64.getDecoder().decode(signatureBase64.replace(Regex("\\s+"), ""))
         val keySpec = X509EncodedKeySpec(keyBytes)
         val publicKey = KeyFactory.getInstance("EC").generatePublic(keySpec)
         val verifier = Signature.getInstance("SHA256withECDSA")
@@ -138,27 +155,6 @@ sealed class UpdateUiState {
         val currentVersionCode: Long,
         val isMandatory: Boolean,
         val isUnsupportedVersion: Boolean
-    ) : UpdateUiState()
-    data class Downloading(
-        val manifest: UpdateManifest,
-        val isMandatory: Boolean,
-        val progressPercent: Int,
-        val downloadedBytes: Long,
-        val totalBytes: Long
-    ) : UpdateUiState()
-    data class Verifying(
-        val manifest: UpdateManifest,
-        val isMandatory: Boolean
-    ) : UpdateUiState()
-    data class ReadyToInstall(
-        val manifest: UpdateManifest,
-        val isMandatory: Boolean,
-        val apkFile: File
-    ) : UpdateUiState()
-    data class PermissionRequired(
-        val manifest: UpdateManifest,
-        val isMandatory: Boolean,
-        val apkFile: File
     ) : UpdateUiState()
     data class Error(
         val message: String,

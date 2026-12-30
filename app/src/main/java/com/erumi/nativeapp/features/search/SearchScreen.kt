@@ -105,7 +105,7 @@ fun SearchScreen(
 
     LaunchedEffect(Unit) {
         if (queryText.isBlank()) {
-            focusRequester.requestFocus()
+            runCatching { focusRequester.requestFocus() }
         }
     }
 

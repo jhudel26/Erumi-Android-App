@@ -21,8 +21,10 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.MenuBook
@@ -32,6 +34,7 @@ import androidx.compose.material.icons.filled.BookmarkAdded
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CleaningServices
+import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.Fullscreen
@@ -40,15 +43,20 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.QrCodeScanner
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material.icons.filled.SwapHoriz
+import androidx.compose.material.icons.filled.Sync
 import androidx.compose.material.icons.filled.SystemUpdate
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
@@ -80,7 +88,11 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.erumi.nativeapp.BuildConfig
 import com.erumi.nativeapp.core.common.Constants
+import com.erumi.nativeapp.core.sync.SyncPreferences
 import com.erumi.nativeapp.core.updater.UpdateManager
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.erumi.nativeapp.manga.data.sources.MangaSourceManager
 import com.erumi.nativeapp.manga.domain.models.MangaImageScale
 import com.erumi.nativeapp.manga.domain.models.MangaReadingDirection
@@ -143,7 +155,38 @@ fun SettingsScreen(
     var showReadingModeDialog by remember { mutableStateOf(false) }
     var showDirectionDialog by remember { mutableStateOf(false) }
     var showScaleDialog by remember { mutableStateOf(false) }
+    var showAutoScrollDelayDialog by remember { mutableStateOf(false) }
     var showClearMangaHistoryDialog by remember { mutableStateOf(false) }
+    var showDesktopSyncDialog by remember { mutableStateOf(false) }
+
+    val launchPairingQrScanner: () -> Unit = {
+        val options = GmsBarcodeScannerOptions.Builder()
+            .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+            .enableAutoZoom()
+            .build()
+        val scanner = GmsBarcodeScanning.getClient(context, options)
+        scanner.startScan()
+            .addOnSuccessListener { barcode ->
+                val raw = barcode.rawValue.orEmpty()
+                val parsed = SyncPreferences.parsePairingQr(raw)
+                if (parsed != null) {
+                    val (url, code) = parsed
+                    showDesktopSyncDialog = false
+                    viewModel.syncWithDesktop(url, code)
+                } else {
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Invalid Erumi Desktop QR code.")
+                    }
+                }
+            }
+            .addOnFailureListener { e ->
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        "QR scanner unavailable: ${e.localizedMessage ?: "use manual pairing."}"
+                    )
+                }
+            }
+    }
 
     LaunchedEffect(state.cacheClearedMessage) {
         state.cacheClearedMessage?.let { msg ->
@@ -365,6 +408,13 @@ fun SettingsScreen(
                             checked = mangaReader.autoSaveProgress,
                             onCheckedChange = { mangaViewModel.updateReader(mangaReader.copy(autoSaveProgress = it)) }
                         )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.Timer,
+                            title = "Auto-Scroll Page Delay",
+                            subtitle = "${mangaReader.autoScrollIntervalSec} seconds per page",
+                            onClick = { showAutoScrollDelayDialog = true }
+                        )
                     }
                 }
             }
@@ -420,6 +470,106 @@ fun SettingsScreen(
                             subtitle = "Remove saved chapter and page progress logs",
                             onClick = { showClearMangaHistoryDialog = true }
                         )
+                    }
+                }
+            }
+
+            // 5.5 Desktop Sync (LAN Wi-Fi sync with ErumiDesktop)
+            item(key = "sec_desktop_sync") {
+                val syncCfg = state.syncSettings
+                val lastSyncText = remember(syncCfg.lastSyncAt, syncCfg.lastSyncSummary) {
+                    if (syncCfg.lastSyncAt > 0L) {
+                        val fmt = java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT,
+                            java.text.DateFormat.SHORT
+                        ).format(java.util.Date(syncCfg.lastSyncAt))
+                        if (syncCfg.lastSyncSummary.isNotBlank()) {
+                            "Last: $fmt · ${syncCfg.lastSyncSummary}"
+                        } else {
+                            "Last synced: $fmt"
+                        }
+                    } else {
+                        "Sync watch history, reading progress & libraries over Wi-Fi"
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("DESKTOP SYNC")
+                    SettingsCard {
+                        SettingsItem(
+                            icon = Icons.Default.QrCodeScanner,
+                            title = "Scan QR Code to Pair",
+                            subtitle = "Scan from ErumiDesktop → Mobile / LAN to pair & sync instantly",
+                            onClick = launchPairingQrScanner
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.Computer,
+                            title = "Configure Manually",
+                            subtitle = if (syncCfg.serverUrl.isNotBlank()) {
+                                "${syncCfg.serverUrl}${if (syncCfg.pairingCode.isNotBlank()) " · Paired" else ""}"
+                            } else {
+                                "Enter PC Server URL & Pairing Code"
+                            },
+                            onClick = { showDesktopSyncDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !state.isSyncing) {
+                                    if (syncCfg.serverUrl.isBlank() || syncCfg.pairingCode.isBlank()) {
+                                        showDesktopSyncDialog = true
+                                    } else {
+                                        viewModel.syncWithDesktop()
+                                    }
+                                }
+                                .padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(ErumiPrimary.copy(alpha = 0.14f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (state.isSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp,
+                                        color = ErumiPrimary
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = null,
+                                        tint = ErumiPrimary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (state.isSyncing) "Syncing with Desktop..." else "Sync Now",
+                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                    color = ErumiPrimaryText
+                                )
+                                Text(
+                                    text = lastSyncText,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = ErumiMuted,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = ErumiMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -586,6 +736,27 @@ fun SettingsScreen(
         )
     }
 
+    if (showAutoScrollDelayDialog) {
+        OptionPickerDialog(
+            title = "Auto-Scroll Page Delay",
+            options = listOf(
+                3 to "3 seconds",
+                5 to "5 seconds (Default)",
+                8 to "8 seconds",
+                10 to "10 seconds",
+                15 to "15 seconds",
+                20 to "20 seconds",
+                30 to "30 seconds"
+            ),
+            selectedValue = mangaReader.autoScrollIntervalSec,
+            onSelect = {
+                mangaViewModel.updateReader(mangaReader.copy(autoScrollIntervalSec = it))
+                showAutoScrollDelayDialog = false
+            },
+            onDismiss = { showAutoScrollDelayDialog = false }
+        )
+    }
+
     if (showClearMangaHistoryDialog) {
         AlertDialog(
             onDismissRequest = { showClearMangaHistoryDialog = false },
@@ -607,6 +778,86 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showClearMangaHistoryDialog = false }) {
+                    Text("Cancel", color = ErumiSecondaryText)
+                }
+            }
+        )
+    }
+
+    if (showDesktopSyncDialog) {
+        var urlInput by remember { mutableStateOf(state.syncSettings.serverUrl) }
+        var codeInput by remember { mutableStateOf(state.syncSettings.pairingCode) }
+        AlertDialog(
+            onDismissRequest = { showDesktopSyncDialog = false },
+            containerColor = ErumiElevatedSurface,
+            titleContentColor = ErumiPrimaryText,
+            textContentColor = ErumiSecondaryText,
+            title = { Text("Desktop Sync (LAN / Wi-Fi)", style = MaterialTheme.typography.titleMedium) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "Open ErumiDesktop → Mobile / LAN on the same Wi-Fi to get your Server URL and 6-character Pairing Code.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = ErumiMuted
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("Server URL") },
+                        placeholder = { Text("http://192.168.1.10:3000") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = codeInput,
+                        onValueChange = { codeInput = it.uppercase().take(12) },
+                        label = { Text("Pairing Code") },
+                        placeholder = { Text("ABC123") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(
+                            onClick = launchPairingQrScanner
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.QrCodeScanner,
+                                contentDescription = null,
+                                tint = ErumiPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Scan QR", color = ErumiPrimary, fontWeight = FontWeight.SemiBold)
+                        }
+                        TextButton(
+                            enabled = !state.isTestingSync && urlInput.isNotBlank(),
+                            onClick = { viewModel.testSyncConnection(urlInput) }
+                        ) {
+                            Text(
+                                text = if (state.isTestingSync) "Testing..." else "Test Connection",
+                                color = ErumiPrimary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val u = urlInput.trim()
+                    val c = codeInput.trim().uppercase()
+                    showDesktopSyncDialog = false
+                    if (u.isNotBlank() && c.length >= 4) {
+                        viewModel.syncWithDesktop(u, c)
+                    } else {
+                        viewModel.saveSyncConfig(u, c)
+                    }
+                }) {
+                    Text("Save & Sync", color = ErumiPrimary, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDesktopSyncDialog = false }) {
                     Text("Cancel", color = ErumiSecondaryText)
                 }
             }
@@ -838,7 +1089,10 @@ private fun <T> OptionPickerDialog(
         textContentColor = ErumiPrimaryText,
         title = { Text(title, style = MaterialTheme.typography.titleMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
                 options.forEach { (value, label) ->
                     Row(
                         modifier = Modifier

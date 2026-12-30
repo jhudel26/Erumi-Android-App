@@ -107,7 +107,9 @@ class ElfToonSource(
             val description = doc.selectFirst("div[role=tabpanel] p, p.text-muted-foreground, div.prose")?.text()?.trim()
                 ?: doc.selectFirst("meta[name=description]")?.attr("content")?.trim()
 
-            val headerMeta = doc.body().text()
+            val headerMeta = doc.select("main header, [data-series-meta], .series-info, .info-box, main section:first-of-type")
+                .text()
+                .ifBlank { doc.selectFirst("main h1")?.parent()?.parent()?.text().orEmpty() }
             val status = parseStatus(headerMeta)
             val contentType = parseContentType(headerMeta)
 
@@ -134,11 +136,15 @@ class ElfToonSource(
                 manga = manga,
                 description = description,
                 chapterCount = chapters.size,
-                updatedAt = chapters.firstOrNull()?.uploadedAt
+                updatedAt = chapters.firstOrNull()?.uploadedAt,
+                prefetchedChapters = chapters
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Elf Toon details", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Elf Toon details", it)
+            }
         )
     }
 

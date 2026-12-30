@@ -56,7 +56,15 @@ class UserLibraryRepository(
         }
         return try {
             val type = object : com.google.gson.reflect.TypeToken<List<SubtitleTrack>>() {}.type
-            gson.fromJson<List<SubtitleTrack>>(target.readText(Charsets.UTF_8), type) ?: emptyList()
+            val tracks = gson.fromJson<List<SubtitleTrack>>(target.readText(Charsets.UTF_8), type) ?: emptyList()
+            tracks.filter { track ->
+                val uri = Uri.parse(track.url)
+                if (uri.scheme == "file") {
+                    uri.path?.let { File(it).exists() } == true
+                } else {
+                    true
+                }
+            }
         } catch (_: Exception) {
             emptyList()
         }
@@ -246,23 +254,26 @@ class UserLibraryRepository(
     }
 
     // ── Downloads ──
+    private fun com.erumi.nativeapp.core.database.entity.DownloadEntity.toDownloadItem(
+        subtitles: List<SubtitleTrack> = emptyList()
+    ): DownloadItem = DownloadItem(
+        id = id,
+        animeId = animeId,
+        animeTitle = animeTitle,
+        episodeNumber = episodeNumber,
+        poster = poster,
+        streamUrl = streamUrl,
+        localFilePath = localFilePath,
+        status = status,
+        progress = progress,
+        downloadedBytes = downloadedBytes,
+        totalBytes = totalBytes,
+        error = error,
+        subtitles = subtitles
+    )
+
     val downloadsFlow: Flow<List<DownloadItem>> = db.downloadDao().getAllDownloadsFlow().map { list ->
-        list.map {
-            DownloadItem(
-                id = it.id,
-                animeId = it.animeId,
-                animeTitle = it.animeTitle,
-                episodeNumber = it.episodeNumber,
-                poster = it.poster,
-                streamUrl = it.streamUrl,
-                localFilePath = it.localFilePath,
-                status = it.status,
-                progress = it.progress,
-                downloadedBytes = it.downloadedBytes,
-                totalBytes = it.totalBytes,
-                error = it.error
-            )
-        }
+        list.map { it.toDownloadItem() }
     }
 
     @OptIn(UnstableApi::class)
@@ -319,11 +330,15 @@ class UserLibraryRepository(
         )
         db.downloadDao().insertOrUpdateDownload(entity)
 
-        // 4b. Download external subtitles locally for 100% offline viewing
+        // 4b. Download external subtitles locally for 100% offline viewing (clean stale dir first)
+        val subDir = File(resolveSubsRootDir(), safeDownloadKey(downloadId))
+        if (subDir.exists()) {
+            runCatching { subDir.deleteRecursively() }
+        }
         if (subtitles.isNotEmpty()) {
-            val subDir = File(resolveSubsRootDir(), safeDownloadKey(downloadId))
             if (!subDir.exists()) subDir.mkdirs()
 
+            val maxSubBytes = 2L * 1024L * 1024L
             val localSubs = coroutineScope {
                 subtitles.mapIndexed { idx, sub ->
                     async {
@@ -336,7 +351,25 @@ class UserLibraryRepository(
                                 }
                                 .build()
                             val body = ApiClient.okHttpClient.newCall(req).execute().use { resp ->
-                                if (!resp.isSuccessful) null else resp.body?.string()
+                                if (!resp.isSuccessful) {
+                                    null
+                                } else {
+                                    val rb = resp.body ?: return@use null
+                                    if (rb.contentLength() > maxSubBytes) return@use null
+                                    rb.byteStream().use { input ->
+                                        val out = java.io.ByteArrayOutputStream()
+                                        val buf = ByteArray(4096)
+                                        var total = 0L
+                                        while (true) {
+                                            val r = input.read(buf)
+                                            if (r == -1) break
+                                            total += r
+                                            if (total > maxSubBytes) return@use null
+                                            out.write(buf, 0, r)
+                                        }
+                                        out.toString(Charsets.UTF_8.name())
+                                    }
+                                }
                             }
                             if (!body.isNullOrBlank()) {
                                 val safeLang = sub.language.ifBlank { "und" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
@@ -357,11 +390,22 @@ class UserLibraryRepository(
                 }.awaitAll().filterNotNull()
             }
 
-            if (localSubs.isNotEmpty()) {
-                val jsonFile = File(subDir, "subs.json")
-                jsonFile.writeText(gson.toJson(localSubs), Charsets.UTF_8)
-                android.util.Log.d("ErumiDownload", "Saved ${localSubs.size} offline subtitles for $downloadId")
+            if (localSubs.isNotEmpty() && db.downloadDao().getDownloadById(downloadId) != null) {
+                runCatching {
+                    val jsonFile = File(subDir, "subs.json")
+                    jsonFile.writeText(gson.toJson(localSubs), Charsets.UTF_8)
+                    android.util.Log.d("ErumiDownload", "Saved ${localSubs.size} offline subtitles for $downloadId")
+                }.onFailure {
+                    android.util.Log.e("ErumiDownload", "Failed to persist subs.json for $downloadId", it)
+                }
             }
+        }
+
+        // Guard against resurrecting a download deleted while subtitles were fetching.
+        if (db.downloadDao().getDownloadById(downloadId) == null) {
+            ErumiDownloadUtil.clearReplacing(downloadId)
+            runCatching { subDir.deleteRecursively() }
+            return@withContext
         }
 
         // 5. Queue the download with Media3.
@@ -383,64 +427,34 @@ class UserLibraryRepository(
             ErumiDownloadUtil.clearReplacing(downloadId)
             android.util.Log.d("ErumiDownload", "sendAddDownload OK for $downloadId")
         } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
             ErumiDownloadUtil.clearReplacing(downloadId)
             android.util.Log.e("ErumiDownload", "sendAddDownload FAILED for $downloadId", e)
-            db.downloadDao().insertOrUpdateDownload(
-                entity.copy(status = DownloadStatus.FAILED, error = e.message)
-            )
+            if (db.downloadDao().getDownloadById(downloadId) != null) {
+                db.downloadDao().insertOrUpdateDownload(
+                    entity.copy(status = DownloadStatus.FAILED, error = e.message)
+                )
+            }
         }
     }
 
     /** Delete only the Room record (Media3 state untouched). */
-    suspend fun deleteFromDbOnly(id: String) = withContext(Dispatchers.IO) {
-        db.downloadDao().deleteDownload(id)
-    }
-
     suspend fun getDownloadByEpisode(animeTitle: String, episodeNumber: Int): DownloadItem? = withContext(Dispatchers.IO) {
         val entity = db.downloadDao().getDownloadByEpisode(animeTitle, episodeNumber) ?: return@withContext null
-        val offlineSubs = readOfflineSubtitles(entity.id)
-
-        DownloadItem(
-            id = entity.id,
-            animeId = entity.animeId,
-            animeTitle = entity.animeTitle,
-            episodeNumber = entity.episodeNumber,
-            poster = entity.poster,
-            streamUrl = entity.streamUrl,
-            localFilePath = entity.localFilePath,
-            status = entity.status,
-            progress = entity.progress,
-            downloadedBytes = entity.downloadedBytes,
-            totalBytes = entity.totalBytes,
-            error = entity.error,
-            subtitles = offlineSubs
-        )
+        entity.toDownloadItem(readOfflineSubtitles(entity.id))
     }
 
     suspend fun getDownloadById(id: String): DownloadItem? = withContext(Dispatchers.IO) {
         val entity = db.downloadDao().getDownloadById(id) ?: return@withContext null
-        val offlineSubs = readOfflineSubtitles(entity.id)
-
-        DownloadItem(
-            id = entity.id,
-            animeId = entity.animeId,
-            animeTitle = entity.animeTitle,
-            episodeNumber = entity.episodeNumber,
-            poster = entity.poster,
-            streamUrl = entity.streamUrl,
-            localFilePath = entity.localFilePath,
-            status = entity.status,
-            progress = entity.progress,
-            downloadedBytes = entity.downloadedBytes,
-            totalBytes = entity.totalBytes,
-            error = entity.error,
-            subtitles = offlineSubs
-        )
+        entity.toDownloadItem(readOfflineSubtitles(entity.id))
     }
 
     @OptIn(UnstableApi::class)
     suspend fun deleteDownload(id: String) = withContext(Dispatchers.IO) {
+        val existing = db.downloadDao().getDownloadById(id)
         db.downloadDao().deleteDownload(id)
+        StreamRefererRegistry.unregister(id)
+        existing?.streamUrl?.let { StreamRefererRegistry.unregister(it) }
         if (ErumiDownloadUtil.hasDownload(context, id)) {
             try {
                 DownloadService.sendRemoveDownload(
@@ -479,11 +493,9 @@ class UserLibraryRepository(
     suspend fun pauseDownload(id: String) = withContext(Dispatchers.IO) {
         try {
             ErumiDownloadUtil.pauseDownload(context, id)
-            db.downloadDao().insertOrUpdateDownload(
-                db.downloadDao().getDownloadById(id)?.copy(
-                    status = DownloadStatus.PAUSED
-                ) ?: return@withContext
-            )
+            db.downloadDao().updateStatus(id, DownloadStatus.PAUSED)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("UserLibraryRepo", "Failed to pause download: $id", e)
         }
@@ -493,11 +505,9 @@ class UserLibraryRepository(
     suspend fun resumeDownload(id: String) = withContext(Dispatchers.IO) {
         try {
             ErumiDownloadUtil.resumeDownload(context, id)
-            db.downloadDao().insertOrUpdateDownload(
-                db.downloadDao().getDownloadById(id)?.copy(
-                    status = DownloadStatus.PENDING
-                ) ?: return@withContext
-            )
+            db.downloadDao().updateStatus(id, DownloadStatus.PENDING)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("UserLibraryRepo", "Failed to resume download: $id", e)
         }
@@ -506,11 +516,13 @@ class UserLibraryRepository(
     suspend fun pauseAllDownloads() = withContext(Dispatchers.IO) {
         try {
             val activeDownloads = db.downloadDao().getDownloadsByStatus(
-                listOf(DownloadStatus.DOWNLOADING, DownloadStatus.PENDING)
+                listOf(DownloadStatus.DOWNLOADING, DownloadStatus.PENDING, DownloadStatus.QUEUED)
             )
             activeDownloads.forEach { download ->
                 pauseDownload(download.id)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("UserLibraryRepo", "Failed to pause all downloads", e)
         }
@@ -524,6 +536,8 @@ class UserLibraryRepository(
             pausedDownloads.forEach { download ->
                 resumeDownload(download.id)
             }
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             android.util.Log.e("UserLibraryRepo", "Failed to resume all downloads", e)
         }
@@ -532,8 +546,10 @@ class UserLibraryRepository(
     suspend fun getActiveDownloadCount(): Int = withContext(Dispatchers.IO) {
         try {
             db.downloadDao().countDownloadsByStatus(
-                listOf(DownloadStatus.DOWNLOADING, DownloadStatus.PENDING)
+                listOf(DownloadStatus.DOWNLOADING, DownloadStatus.PENDING, DownloadStatus.QUEUED)
             )
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
         } catch (e: Exception) {
             0
         }

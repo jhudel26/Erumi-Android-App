@@ -3,11 +3,14 @@ package com.erumi.nativeapp.engine.sources
 import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.network.ApiClient
 import com.erumi.nativeapp.core.utils.FuzzyMatcher
+import com.erumi.nativeapp.core.utils.JsonUtils
+import com.erumi.nativeapp.core.utils.asDoubleOrNull
+import com.erumi.nativeapp.core.utils.asIntOrNull
+import com.erumi.nativeapp.core.utils.asStringOrNull
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.domain.model.AnimeRelation
 import com.erumi.nativeapp.domain.model.Episode
 import com.erumi.nativeapp.domain.model.StreamSource
-import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -19,7 +22,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) : AnimeSource {
 
     override val name: String = "AniList"
-    private val gson = Gson()
+    private val gson get() = JsonUtils.gson
 
     override suspend fun search(query: String): List<Anime> = withContext(Dispatchers.IO) {
         val clean = FuzzyMatcher.cleanForSearch(query)
@@ -120,49 +123,9 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
 
             val list = mutableListOf<Anime>()
             for (elem in mediaList) {
-                val m = elem.asJsonObject
-                val tObj = m.get("title")?.takeIf { !it.isJsonNull }?.asJsonObject
-                val english = tObj?.get("english")?.takeIf { !it.isJsonNull }?.asString
-                val romaji = tObj?.get("romaji")?.takeIf { !it.isJsonNull }?.asString
-                val native = tObj?.get("native")?.takeIf { !it.isJsonNull }?.asString
-                val userPref = tObj?.get("userPreferred")?.takeIf { !it.isJsonNull }?.asString
-                val title = english ?: userPref ?: romaji ?: "Unknown"
-
-                val cover = m.get("coverImage")?.takeIf { !it.isJsonNull }?.asJsonObject
-                val poster = cover?.get("extraLarge")?.takeIf { !it.isJsonNull }?.asString
-                    ?: cover?.get("large")?.takeIf { !it.isJsonNull }?.asString
-                    ?: cover?.get("medium")?.takeIf { !it.isJsonNull }?.asString
-
-                val banner = m.get("bannerImage")?.takeIf { !it.isJsonNull }?.asString
-                val score = m.get("averageScore")?.takeIf { !it.isJsonNull }?.asDouble?.div(10.0)
-                val statusRaw = m.get("status")?.takeIf { !it.isJsonNull }?.asString
-                val eps = resolveEpisodeCount(m, statusRaw)
-                val itemYear = m.get("seasonYear")?.takeIf { !it.isJsonNull }?.asInt
-                val desc = m.get("description")?.takeIf { !it.isJsonNull }?.asString
-                val synonyms = parseSynonyms(m)
-
-                val genres = mutableListOf<String>()
-                m.getAsJsonArray("genres")?.forEach { genres.add(it.asString) }
-
-                list.add(
-                    Anime(
-                        id = "anilist-${m.get("id").asInt}",
-                        title = title,
-                        englishName = english,
-                        romajiName = romaji,
-                        nativeName = native,
-                        synonyms = synonyms,
-                        poster = poster,
-                        banner = banner,
-                        description = desc,
-                        genres = genres,
-                        releaseYear = itemYear,
-                        episodes = eps,
-                        score = score,
-                        status = statusRaw?.replace("_", " "),
-                        format = m.get("format")?.takeIf { !it.isJsonNull }?.asString ?: "TV"
-                    )
-                )
+                if (elem.isJsonObject) {
+                    list.add(parseMediaToAnime(elem.asJsonObject))
+                }
             }
             list
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -174,6 +137,24 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
     }
 
     suspend fun fetchDetailedMetadata(title: String, year: Int? = null): Anime? = withContext(Dispatchers.IO) {
+        val searchQueries = buildList {
+            val cleaned = FuzzyMatcher.cleanForSearch(title)
+            if (cleaned.isNotBlank()) add(cleaned)
+            if (!title.equals(cleaned, ignoreCase = true)) add(title)
+            FuzzyMatcher.searchCorePrefix(title)?.let { prefix ->
+                val cleanedPrefix = FuzzyMatcher.cleanForSearch(prefix)
+                if (cleanedPrefix.isNotBlank() && cleanedPrefix !in this) add(cleanedPrefix)
+            }
+        }.distinct()
+
+        for (searchTerm in searchQueries) {
+            val hit = executeDetailedMetadataSearch(title = title, searchTerm = searchTerm, year = year)
+            if (hit != null) return@withContext hit
+        }
+        null
+    }
+
+    private fun executeDetailedMetadataSearch(title: String, searchTerm: String, year: Int?): Anime? {
         val query = """
             query (${'$'}search: String) {
               Page(page: 1, perPage: 15) {
@@ -210,7 +191,7 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
         """.trimIndent()
 
         val variables = JsonObject().apply {
-            addProperty("search", title)
+            addProperty("search", searchTerm)
         }
 
         val reqBody = JsonObject().apply {
@@ -224,30 +205,32 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             .post(reqBody.toString().toRequestBody("application/json".toMediaType()))
             .build()
 
-        try {
+        return try {
             val text = client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) null else response.body?.string()
-            } ?: return@withContext null
+            } ?: return null
 
-            val root = runCatching { gson.fromJson(text, JsonObject::class.java) }.getOrNull() ?: return@withContext null
+            val root = runCatching { gson.fromJson(text, JsonObject::class.java) }.getOrNull() ?: return null
             val mediaList = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
                 ?.get("Page")?.takeIf { it.isJsonObject }?.asJsonObject
-                ?.get("media")?.takeIf { it.isJsonArray }?.asJsonArray ?: return@withContext null
+                ?.get("media")?.takeIf { it.isJsonArray }?.asJsonArray ?: return null
 
-            if (mediaList.isEmpty) return@withContext null
+            if (mediaList.isEmpty) return null
 
             val targetInfo = FuzzyMatcher.parseSeasonAndPart(title)
             var bestM: JsonObject? = null
             var bestScore = Int.MIN_VALUE
 
             for (elem in mediaList) {
+                if (!elem.isJsonObject) continue
                 val m = elem.asJsonObject
-                val tObj = m.get("title")?.takeIf { !it.isJsonNull }?.asJsonObject
-                val tEng = tObj?.get("english")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                val tRom = tObj?.get("romaji")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                val tPref = tObj?.get("userPreferred")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
-                val nameCandidates = listOf(tEng, tRom, tPref).filter { it.isNotBlank() }
-                // Reject AniList hits that only share weak fantasy words with the query.
+                val tObj = m.get("title")?.takeIf { it.isJsonObject }?.asJsonObject
+                val tEng = tObj?.get("english").asStringOrNull().orEmpty()
+                val tRom = tObj?.get("romaji").asStringOrNull().orEmpty()
+                val tPref = tObj?.get("userPreferred").asStringOrNull().orEmpty()
+                val synonyms = parseSynonyms(m)
+                val nameCandidates = (listOf(tEng, tRom, tPref) + synonyms).filter { it.isNotBlank() }
+                // Reject AniList hits that only share weak fantasy words with the full query.
                 if (nameCandidates.none { FuzzyMatcher.isValidTitleMatch(title, it) }) continue
 
                 var score = 0
@@ -272,7 +255,7 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                     if (targetInfo.part == cPart) score += 40 else score -= 60
                 }
 
-                val mYear = m.get("seasonYear")?.takeIf { !it.isJsonNull }?.asInt
+                val mYear = m.get("seasonYear").asIntOrNull()
                 if (year != null && mYear != null) {
                     if (year == mYear) score += 30
                     else if (kotlin.math.abs(year - mYear) <= 1) score += 15
@@ -285,62 +268,8 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
 
             // Prefer no metadata over swapping the user onto a different series.
-            if (bestM == null) return@withContext null
-
-            val tObj = bestM.get("title")?.takeIf { !it.isJsonNull }?.asJsonObject
-            val english = tObj?.get("english")?.takeIf { !it.isJsonNull }?.asString
-            val romaji = tObj?.get("romaji")?.takeIf { !it.isJsonNull }?.asString
-            val native = tObj?.get("native")?.takeIf { !it.isJsonNull }?.asString
-            val userPref = tObj?.get("userPreferred")?.takeIf { !it.isJsonNull }?.asString
-            val bestTitle = english ?: userPref ?: romaji ?: title
-
-            val cover = bestM.get("coverImage")?.takeIf { !it.isJsonNull }?.asJsonObject
-            val poster = cover?.get("extraLarge")?.takeIf { !it.isJsonNull }?.asString
-                ?: cover?.get("large")?.takeIf { !it.isJsonNull }?.asString
-            val banner = bestM.get("bannerImage")?.takeIf { !it.isJsonNull }?.asString
-            val avgScore = bestM.get("averageScore")?.takeIf { !it.isJsonNull }?.asDouble?.div(10.0)
-            val desc = bestM.get("description")?.takeIf { !it.isJsonNull }?.asString
-            val statusRaw = bestM.get("status")?.takeIf { !it.isJsonNull }?.asString
-            val synonyms = parseSynonyms(bestM)
-
-            val relations = mutableListOf<AnimeRelation>()
-            bestM.get("relations")?.takeIf { !it.isJsonNull }?.asJsonObject?.getAsJsonArray("edges")?.forEach { edgeElem ->
-                val edge = edgeElem.asJsonObject
-                val relType = edge.get("relationType")?.asString ?: "RELATION"
-                val node = edge.get("node")?.takeIf { !it.isJsonNull }?.asJsonObject
-                if (node != null && relType in listOf("SEQUEL", "PREQUEL", "SIDE_STORY")) {
-                    val nId = node.get("id").asInt
-                    val nTitleObj = node.get("title")?.takeIf { !it.isJsonNull }?.asJsonObject
-                    val nTitle = nTitleObj?.get("english")?.takeIf { !it.isJsonNull }?.asString
-                        ?: nTitleObj?.get("romaji")?.takeIf { !it.isJsonNull }?.asString ?: "Unknown"
-                    val nFmt = node.get("format")?.takeIf { !it.isJsonNull }?.asString
-                    val nYr = node.get("seasonYear")?.takeIf { !it.isJsonNull }?.asInt
-                    val nStatus = node.get("status")?.takeIf { !it.isJsonNull }?.asString
-                    relations.add(AnimeRelation(relType, nId, nTitle, nFmt, nYr, nStatus))
-                }
-            }
-
-            val genres = mutableListOf<String>()
-            bestM.getAsJsonArray("genres")?.forEach { genres.add(it.asString) }
-
-            Anime(
-                id = "anilist-${bestM.get("id").asInt}",
-                title = bestTitle,
-                englishName = english,
-                romajiName = romaji,
-                nativeName = native,
-                synonyms = synonyms,
-                poster = poster,
-                banner = banner,
-                description = desc,
-                genres = genres,
-                releaseYear = bestM.get("seasonYear")?.takeIf { !it.isJsonNull }?.asInt,
-                episodes = resolveEpisodeCount(bestM, statusRaw),
-                score = avgScore,
-                status = statusRaw,
-                format = bestM.get("format")?.takeIf { !it.isJsonNull }?.asString,
-                relations = relations
-            )
+            if (bestM == null) return null
+            parseMediaToAnime(bestM, includeRelations = true, fallbackTitle = title)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -394,46 +323,7 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             val media = root.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
                 ?.get("Media")?.takeIf { it.isJsonObject }?.asJsonObject ?: return@withContext null
 
-            val tObj = media.get("title")?.takeIf { !it.isJsonNull }?.asJsonObject
-            val english = tObj?.get("english")?.takeIf { !it.isJsonNull }?.asString
-            val romaji = tObj?.get("romaji")?.takeIf { !it.isJsonNull }?.asString
-            val native = tObj?.get("native")?.takeIf { !it.isJsonNull }?.asString
-            val userPref = tObj?.get("userPreferred")?.takeIf { !it.isJsonNull }?.asString
-            val title = english ?: userPref ?: romaji ?: "Unknown"
-
-            val cover = media.get("coverImage")?.takeIf { !it.isJsonNull }?.asJsonObject
-            val poster = cover?.get("extraLarge")?.takeIf { !it.isJsonNull }?.asString
-                ?: cover?.get("large")?.takeIf { !it.isJsonNull }?.asString
-                ?: cover?.get("medium")?.takeIf { !it.isJsonNull }?.asString
-
-            val banner = media.get("bannerImage")?.takeIf { !it.isJsonNull }?.asString
-            val score = media.get("averageScore")?.takeIf { !it.isJsonNull }?.asDouble?.div(10.0)
-            val statusRaw = media.get("status")?.takeIf { !it.isJsonNull }?.asString
-            val eps = resolveEpisodeCount(media, statusRaw)
-            val itemYear = media.get("seasonYear")?.takeIf { !it.isJsonNull }?.asInt
-            val desc = media.get("description")?.takeIf { !it.isJsonNull }?.asString
-            val synonyms = parseSynonyms(media)
-
-            val genres = mutableListOf<String>()
-            media.getAsJsonArray("genres")?.forEach { genres.add(it.asString) }
-
-            Anime(
-                id = "anilist-${media.get("id").asInt}",
-                title = title,
-                englishName = english,
-                romajiName = romaji,
-                nativeName = native,
-                synonyms = synonyms,
-                poster = poster,
-                banner = banner,
-                description = desc,
-                genres = genres,
-                releaseYear = itemYear,
-                episodes = eps,
-                score = score,
-                status = statusRaw?.replace("_", " "),
-                format = media.get("format")?.takeIf { !it.isJsonNull }?.asString ?: "TV"
-            )
+            parseMediaToAnime(media)
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -442,24 +332,99 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
         }
     }
 
+    private fun parseMediaToAnime(
+        media: JsonObject,
+        includeRelations: Boolean = false,
+        fallbackTitle: String = "Unknown"
+    ): Anime {
+        val tObj = media.get("title")?.takeIf { it.isJsonObject }?.asJsonObject
+        val english = tObj?.get("english").asStringOrNull()
+        val romaji = tObj?.get("romaji").asStringOrNull()
+        val native = tObj?.get("native").asStringOrNull()
+        val userPref = tObj?.get("userPreferred").asStringOrNull()
+        val title = english ?: userPref ?: romaji ?: fallbackTitle
+
+        val cover = media.get("coverImage")?.takeIf { it.isJsonObject }?.asJsonObject
+        val poster = cover?.get("extraLarge").asStringOrNull()
+            ?: cover?.get("large").asStringOrNull()
+            ?: if (!includeRelations) cover?.get("medium").asStringOrNull() else null
+
+        val banner = media.get("bannerImage").asStringOrNull()
+        val score = media.get("averageScore").asDoubleOrNull()?.div(10.0)
+        val statusRaw = media.get("status").asStringOrNull()
+        val eps = resolveEpisodeCount(media, statusRaw)
+        val itemYear = media.get("seasonYear").asIntOrNull()
+        val desc = media.get("description").asStringOrNull()
+        val synonyms = parseSynonyms(media)
+
+        val genres = mutableListOf<String>()
+        media.getAsJsonArray("genres")?.forEach { g ->
+            g.asStringOrNull()?.let { genres.add(it) }
+        }
+
+        val relations = if (!includeRelations) emptyList() else buildList {
+            media.get("relations")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.getAsJsonArray("edges")?.forEach { edgeElem ->
+                    if (!edgeElem.isJsonObject) return@forEach
+                    val edge = edgeElem.asJsonObject
+                    val relType = edge.get("relationType").asStringOrNull() ?: "RELATION"
+                    val node = edge.get("node")?.takeIf { it.isJsonObject }?.asJsonObject
+                    if (node != null && relType in listOf("SEQUEL", "PREQUEL", "SIDE_STORY")) {
+                        val nId = node.get("id").asIntOrNull() ?: return@forEach
+                        val nTitleObj = node.get("title")?.takeIf { it.isJsonObject }?.asJsonObject
+                        val nTitle = nTitleObj?.get("english").asStringOrNull()
+                            ?: nTitleObj?.get("romaji").asStringOrNull() ?: "Unknown"
+                        add(
+                            AnimeRelation(
+                                relationType = relType,
+                                id = nId,
+                                title = nTitle,
+                                format = node.get("format").asStringOrNull(),
+                                year = node.get("seasonYear").asIntOrNull(),
+                                status = node.get("status").asStringOrNull()
+                            )
+                        )
+                    }
+                }
+        }
+
+        return Anime(
+            id = "anilist-${media.get("id").asIntOrNull() ?: 0}",
+            title = title,
+            englishName = english,
+            romajiName = romaji,
+            nativeName = native,
+            synonyms = synonyms,
+            poster = poster,
+            banner = banner,
+            description = desc,
+            genres = genres,
+            releaseYear = itemYear,
+            episodes = eps,
+            score = score,
+            status = if (includeRelations) statusRaw else statusRaw?.replace("_", " "),
+            format = media.get("format").asStringOrNull() ?: if (includeRelations) null else "TV",
+            relations = relations
+        )
+    }
+
     /**
      * Prefer real aired count for currently airing shows:
      * nextAiringEpisode.episode - 1. Never invent "12" when AniList episodes is null.
      */
     private fun resolveEpisodeCount(media: JsonObject, statusRaw: String?): Int {
-        val catalogEps = media.get("episodes")?.takeIf { !it.isJsonNull }?.asInt
+        val catalogEps = media.get("episodes")?.asIntOrNull()
         val nextEp = media.get("nextAiringEpisode")
-            ?.takeIf { !it.isJsonNull }
+            ?.takeIf { it.isJsonObject }
             ?.asJsonObject
             ?.get("episode")
-            ?.takeIf { !it.isJsonNull }
-            ?.asInt
-        val airedFromNext = nextEp?.takeIf { it > 1 }?.minus(1)
-        val status = statusRaw?.uppercase().orEmpty()
+            ?.asIntOrNull()
+        val status = statusRaw?.uppercase(java.util.Locale.US).orEmpty()
         val isAiring = status in setOf("RELEASING", "NOT_YET_RELEASED", "UPCOMING")
-
+        if (nextEp != null && nextEp >= 1) {
+            return (nextEp - 1).coerceAtLeast(0)
+        }
         return when {
-            airedFromNext != null && airedFromNext > 0 -> airedFromNext
             catalogEps != null && catalogEps > 0 -> catalogEps
             isAiring -> 0
             else -> catalogEps ?: 0
@@ -467,9 +432,9 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
     }
 
     private fun parseSynonyms(media: JsonObject): List<String> {
-        val arr = media.getAsJsonArray("synonyms") ?: return emptyList()
+        val arr = media.get("synonyms")?.takeIf { it.isJsonArray }?.asJsonArray ?: return emptyList()
         return arr.mapNotNull { el ->
-            el?.takeIf { !it.isJsonNull }?.asString?.trim()?.takeIf { it.isNotEmpty() }
+            el.asStringOrNull()?.trim()?.takeIf { it.isNotEmpty() }
         }
     }
 }

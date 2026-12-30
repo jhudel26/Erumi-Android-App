@@ -6,8 +6,12 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.erumi.nativeapp.manga.domain.models.DEFAULT_AUTO_SCROLL_SECONDS
+import com.erumi.nativeapp.manga.domain.models.MAX_AUTO_SCROLL_SECONDS
+import com.erumi.nativeapp.manga.domain.models.MIN_AUTO_SCROLL_SECONDS
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadSettings
 import com.erumi.nativeapp.manga.domain.models.MangaImageScale
 import com.erumi.nativeapp.manga.domain.models.MangaReadingDirection
@@ -90,6 +94,7 @@ class MangaPreferencesDataStore(private val context: Context) {
         val IMAGE_SCALE = stringPreferencesKey("image_scale")
         val FULLSCREEN = booleanPreferencesKey("fullscreen_reader")
         val AUTO_SAVE = booleanPreferencesKey("auto_save_progress")
+        val AUTO_SCROLL_INTERVAL_SEC = intPreferencesKey("auto_scroll_interval_sec")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val DOWNLOAD_LOCATION = stringPreferencesKey("download_location")
     }
@@ -114,7 +119,9 @@ class MangaPreferencesDataStore(private val context: Context) {
                     runCatching { MangaImageScale.valueOf(it) }.getOrDefault(MangaImageScale.FIT_WIDTH)
                 } ?: MangaImageScale.FIT_WIDTH,
                 fullscreen = prefs[Keys.FULLSCREEN] ?: true,
-                autoSaveProgress = prefs[Keys.AUTO_SAVE] ?: true
+                autoSaveProgress = prefs[Keys.AUTO_SAVE] ?: true,
+                autoScrollIntervalSec = (prefs[Keys.AUTO_SCROLL_INTERVAL_SEC] ?: DEFAULT_AUTO_SCROLL_SECONDS)
+                    .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS)
             )
         }
 
@@ -138,6 +145,8 @@ class MangaPreferencesDataStore(private val context: Context) {
             it[Keys.IMAGE_SCALE] = settings.imageScale.name
             it[Keys.FULLSCREEN] = settings.fullscreen
             it[Keys.AUTO_SAVE] = settings.autoSaveProgress
+            it[Keys.AUTO_SCROLL_INTERVAL_SEC] = settings.autoScrollIntervalSec
+                .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS)
         }
     }
 

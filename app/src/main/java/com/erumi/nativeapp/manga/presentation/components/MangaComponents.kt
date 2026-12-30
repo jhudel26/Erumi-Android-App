@@ -92,15 +92,7 @@ fun MangaCoverImage(
     val context = LocalContext.current
     val imageRequest = remember(url) {
         if (url.isNullOrBlank()) null else {
-            val referer = when {
-                url.contains("2xstorage") || url.contains("manganato") || url.contains("manganelo") ||
-                url.contains("readmanganato") || url.contains("natomanga") -> "https://www.manganato.gg/"
-                url.contains("manhuaplus") -> "https://manhuaplus.org/"
-                url.contains("asura") || url.contains("asuracomic") -> "https://asuracomic.net/"
-                url.contains("flamecomics") -> "https://flamecomics.xyz/"
-                url.contains("manhuascan") || url.contains("manhuaus") -> "https://manhuascan.io/"
-                else -> null
-            }
+            val referer = com.erumi.nativeapp.manga.data.sources.MangaHttpClient.refererForImageUrl(url)
             ImageRequest.Builder(context)
                 .data(url)
                 .crossfade(true)

@@ -58,8 +58,11 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.erumi.nativeapp.ErumiApplication
+import com.erumi.nativeapp.manga.data.repository.chapterCanonicalKey
+import com.erumi.nativeapp.manga.data.repository.parseChapterNumberFromName
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadItem
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadStatus
+import com.erumi.nativeapp.manga.domain.models.MangaReadingProgress
 import com.erumi.nativeapp.manga.presentation.components.MangaCoverImage
 import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiBorder
@@ -72,13 +75,17 @@ import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondary
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
 import com.erumi.nativeapp.ui.theme.ErumiSuccess
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 
 data class MangaDownloadGroup(
+    val groupKey: String,
     val mangaId: String,
     val mangaTitle: String,
     val coverUrl: String?,
@@ -87,51 +94,139 @@ data class MangaDownloadGroup(
     val downloadingCount: Int,
     val failedCount: Int,
     val isAnyDownloading: Boolean,
-    val overallProgress: Int
+    val overallProgress: Int,
+    val totalBytes: Long = 0L
 )
 
+private fun mangaStatusPriority(status: MangaDownloadStatus): Int = when (status) {
+    MangaDownloadStatus.COMPLETED -> 5
+    MangaDownloadStatus.DOWNLOADING -> 4
+    MangaDownloadStatus.QUEUED, MangaDownloadStatus.PENDING -> 3
+    MangaDownloadStatus.PAUSED -> 2
+    MangaDownloadStatus.FAILED -> 1
+    MangaDownloadStatus.CANCELLED -> 0
+}
+
+private fun calculateDirBytes(localDir: String?): Long {
+    if (localDir.isNullOrBlank()) return 0L
+    val dir = File(localDir)
+    if (!dir.exists()) return 0L
+    return runCatching {
+        dir.walkBottomUp().filter { it.isFile && !it.name.endsWith(".tmp") }.sumOf { it.length() }
+    }.getOrDefault(0L)
+}
+
+internal fun consolidateMangaDownloads(
+    items: List<MangaDownloadItem>,
+    sizeResolver: (MangaDownloadItem) -> Long = { calculateDirBytes(it.localDir) }
+): List<MangaDownloadGroup> {
+    return items
+        .filter { it.status != MangaDownloadStatus.CANCELLED }
+        .groupBy { it.mangaTitle.trim().lowercase().ifBlank { it.mangaId } }
+        .map { (groupKey, chList) ->
+            val consolidated = chList
+                .groupBy { item ->
+                    val parsedNum = parseChapterNumberFromName(item.chapterName)
+                    chapterCanonicalKey(item.chapterName, parsedNum, item.chapterId)
+                }
+                .values
+                .map { candidates ->
+                    candidates.maxWith(
+                        compareBy<MangaDownloadItem> { mangaStatusPriority(it.status) }
+                            .thenBy { it.progress }
+                            .thenBy { it.createdAt }
+                    )
+                }
+                .sortedWith(
+                    compareBy<MangaDownloadItem> { parseChapterNumberFromName(it.chapterName) ?: Float.MAX_VALUE }
+                        .thenBy { it.createdAt }
+                        .thenBy { it.chapterName }
+                )
+
+            val title = consolidated.firstOrNull { it.mangaTitle.isNotBlank() }?.mangaTitle?.trim() ?: groupKey
+            val cover = consolidated.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+            val primaryMangaId = consolidated.firstOrNull { it.mangaId.isNotBlank() }?.mangaId ?: groupKey
+            val completed = consolidated.count { it.status == MangaDownloadStatus.COMPLETED }
+            val downloading = consolidated.count {
+                it.status == MangaDownloadStatus.DOWNLOADING ||
+                    it.status == MangaDownloadStatus.QUEUED ||
+                    it.status == MangaDownloadStatus.PENDING
+            }
+            val failed = consolidated.count { it.status == MangaDownloadStatus.FAILED }
+            val active = consolidated.filter {
+                it.status == MangaDownloadStatus.DOWNLOADING ||
+                    it.status == MangaDownloadStatus.QUEUED ||
+                    it.status == MangaDownloadStatus.PENDING
+            }
+            val avgProg = when {
+                active.isNotEmpty() -> active.sumOf { it.progress } / active.size
+                consolidated.isNotEmpty() && completed == consolidated.size -> 100
+                consolidated.isNotEmpty() -> consolidated.sumOf { it.progress } / consolidated.size
+                else -> 0
+            }
+            val totalBytes = consolidated.sumOf { sizeResolver(it) }
+
+            MangaDownloadGroup(
+                groupKey = groupKey,
+                mangaId = primaryMangaId,
+                mangaTitle = title,
+                coverUrl = cover,
+                chapters = consolidated,
+                completedCount = completed,
+                downloadingCount = downloading,
+                failedCount = failed,
+                isAnyDownloading = downloading > 0,
+                overallProgress = avgProg,
+                totalBytes = totalBytes
+            )
+        }
+}
+
 class MangaDownloadsViewModel(application: Application) : AndroidViewModel(application) {
-    private val manager = ErumiApplication.container(application).mangaDownloadManager
+    private val container = ErumiApplication.container(application)
+    private val manager = container.mangaDownloadManager
+    private val repo = container.mangaRepository
+    @Volatile
+    private var latestRawDownloads: List<MangaDownloadItem> = emptyList()
+    private val completedSizeCache = java.util.concurrent.ConcurrentHashMap<String, Long>()
 
     val groups = manager.observeDownloads().map { list ->
-        list.groupBy { it.mangaId.ifBlank { it.mangaTitle.trim().lowercase() } }
-            .map { (groupKey, chList) ->
-                val sorted = chList.sortedByDescending { it.createdAt }
-                val title = sorted.firstOrNull { it.mangaTitle.isNotBlank() }?.mangaTitle?.trim() ?: groupKey
-                val cover = sorted.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
-                val completed = sorted.count { it.status == MangaDownloadStatus.COMPLETED }
-                val downloading = sorted.count {
-                    it.status == MangaDownloadStatus.DOWNLOADING || it.status == MangaDownloadStatus.QUEUED
-                }
-                val failed = sorted.count { it.status == MangaDownloadStatus.FAILED }
-                val active = sorted.filter {
-                    it.status == MangaDownloadStatus.DOWNLOADING || it.status == MangaDownloadStatus.QUEUED
-                }
-                val avgProg = if (active.isNotEmpty()) {
-                    active.sumOf { it.progress } / active.size
+        latestRawDownloads = list
+        val validDirs = list.mapNotNull { it.localDir }.toSet()
+        completedSizeCache.keys.retainAll(validDirs)
+        withContext(Dispatchers.IO) {
+            consolidateMangaDownloads(list) { item ->
+                val dir = item.localDir
+                if (item.status == MangaDownloadStatus.COMPLETED && !dir.isNullOrBlank()) {
+                    completedSizeCache.getOrPut(dir) { calculateDirBytes(dir) }
                 } else {
-                    100
+                    calculateDirBytes(dir)
                 }
-
-                MangaDownloadGroup(
-                    mangaId = groupKey,
-                    mangaTitle = title,
-                    coverUrl = cover,
-                    chapters = sorted,
-                    completedCount = completed,
-                    downloadingCount = downloading,
-                    failedCount = failed,
-                    isAnyDownloading = downloading > 0,
-                    overallProgress = avgProg
-                )
             }
+        }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    suspend fun storageBytes(): Long = manager.storageUsageBytes()
+    suspend fun storageBytes(): Long = withContext(Dispatchers.IO) {
+        manager.storageUsageBytes()
+    }
+
+    suspend fun getReadingProgress(mangaId: String): MangaReadingProgress? =
+        repo.getProgress(mangaId)
+
+    suspend fun resolveOnlineTarget(group: MangaDownloadGroup): String {
+        val cached = repo.getCachedMangaUrl(group.mangaId)
+        if (!cached.isNullOrBlank()) return cached
+        return group.chapters.firstNotNullOfOrNull { repo.getCachedMangaUrl(it.mangaId) }
+            ?: group.mangaId
+    }
 
     fun deleteGroup(group: MangaDownloadGroup) = viewModelScope.launch {
-        group.chapters.forEach { item ->
-            manager.delete(item.id)
+        val matchingIds = latestRawDownloads
+            .filter { it.mangaTitle.trim().lowercase().ifBlank { it.mangaId } == group.groupKey }
+            .map { it.id }
+            .ifEmpty { group.chapters.map { it.id } }
+        matchingIds.distinct().forEach { id ->
+            manager.delete(id)
         }
     }
 
@@ -297,14 +392,14 @@ fun MangaDownloadsScreen(
             ) {
                 items(
                     items = groups,
-                    key = { it.mangaId }
+                    key = { it.groupKey }
                 ) { group ->
-                    val expanded = expandedGroups[group.mangaId] == true
+                    val expanded = expandedGroups[group.groupKey] == true
                     MangaDownloadGroupCard(
                         group = group,
                         expanded = expanded,
-                        onToggleExpand = { expandedGroups[group.mangaId] = !expanded },
-                        onClick = { onMangaClick(group.mangaId) },
+                        onToggleExpand = { expandedGroups[group.groupKey] = !expanded },
+                        onClick = { onMangaClick(group.groupKey) },
                         onDeleteClick = { groupToDelete = group },
                         onCancelChapter = viewModel::cancelChapter,
                         onRetryChapter = viewModel::retryChapter,
@@ -364,10 +459,15 @@ fun MangaDownloadGroupCard(
     onDeleteChapter: (String) -> Unit
 ) {
     val completedChapters = group.chapters.filter { it.status == MangaDownloadStatus.COMPLETED }
-    val chapterSummary = when {
+    val baseSummary = when {
         completedChapters.isEmpty() -> "${group.chapters.size} chapter(s) \u2022 Queued"
         completedChapters.size == 1 -> "${completedChapters.first().chapterName} downloaded"
         else -> "${completedChapters.size} chapters downloaded"
+    }
+    val chapterSummary = if (group.totalBytes > 0L) {
+        "$baseSummary \u2022 ${formatBytes(group.totalBytes)}"
+    } else {
+        baseSummary
     }
 
     Column(
@@ -555,12 +655,5 @@ fun MangaDownloadGroupCard(
     }
 }
 
-private fun formatBytes(bytes: Long): String {
-    if (bytes < 1024L) return "$bytes B"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
-    val mb = kb / 1024.0
-    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
-    val gb = mb / 1024.0
-    return String.format(Locale.US, "%.2f GB", gb)
-}
+private fun formatBytes(bytes: Long): String =
+    com.erumi.nativeapp.core.utils.formatStorageBytes(bytes, showBytesBelowKb = true)

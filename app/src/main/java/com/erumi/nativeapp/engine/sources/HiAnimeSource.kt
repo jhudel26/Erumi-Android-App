@@ -5,12 +5,13 @@ import android.util.Base64
 import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.network.ApiClient
 import com.erumi.nativeapp.core.utils.FuzzyMatcher
+import com.erumi.nativeapp.core.utils.JsonUtils
 import com.erumi.nativeapp.core.utils.OtakuCipher
+import com.erumi.nativeapp.core.utils.asStringOrNull
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.domain.model.Episode
 import com.erumi.nativeapp.domain.model.StreamSource
 import com.erumi.nativeapp.domain.model.SubtitleTrack
-import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -23,7 +24,7 @@ import java.util.regex.Pattern
 class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) : AnimeSource {
 
     override val name: String = "HiAnime"
-    private val gson = Gson()
+    private val gson get() = JsonUtils.gson
 
     companion object {
         private val SEARCH_PATTERN = Pattern.compile("""<h3 class="film-name">\s*<a href="[^"]*/([^"/]*)"\s*title="([^"]*)"""")
@@ -42,9 +43,6 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
         private val LABEL_PATTERN = Pattern.compile("""label=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE)
         private val SRCLANG_PATTERN = Pattern.compile("""srclang=["']([^"']+)["']""", Pattern.CASE_INSENSITIVE)
     }
-
-    private fun com.google.gson.JsonElement?.asStringOrNull(): String? =
-        if (this != null && !isJsonNull && isJsonPrimitive) asString else null
 
     private fun resolveSubtitleUrl(embedUrl: String, rawUrl: String): String {
         val trimmed = rawUrl.trim()
@@ -127,14 +125,18 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
     override suspend fun getEpisodes(animeTitle: String, showId: String?): List<Episode> = withContext(Dispatchers.IO) {
         val cleanT = FuzzyMatcher.cleanTitleForHiAnime(animeTitle)
         android.util.Log.d("ErumiHiAnime", "getEpisodes for: $animeTitle -> cleaned: $cleanT")
-        val searchResults = rawSearch(cleanT)
-        android.util.Log.d("ErumiHiAnime", "rawSearch returned ${searchResults.size} results")
-        if (searchResults.isEmpty()) return@withContext emptyList()
-
-        // Never fall back to unvalidated search hits — that plays the wrong anime
-        // (e.g. shared weak words like "magic"/"strongest" across unrelated titles).
-        val validResults = searchResults.filter {
+        var validResults = rawSearch(cleanT).filter {
             FuzzyMatcher.isValidTitleMatch(cleanT, it.name, it.slug)
+        }
+        // If a long title yields no validated hit, query HiAnime using its core prefix
+        // while STILL validating candidates against the full cleanT title.
+        if (validResults.isEmpty()) {
+            val corePrefix = FuzzyMatcher.searchCorePrefix(cleanT)
+            if (!corePrefix.isNullOrBlank() && !corePrefix.equals(cleanT, ignoreCase = true)) {
+                validResults = rawSearch(corePrefix).filter {
+                    FuzzyMatcher.isValidTitleMatch(cleanT, it.name, it.slug)
+                }
+            }
         }
         android.util.Log.d("ErumiHiAnime", "After isValidTitleMatch filter: ${validResults.size} valid results")
         if (validResults.isEmpty()) return@withContext emptyList()
@@ -210,11 +212,24 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             ?: if (episodes.size == 1 && episodeNumber == 1) episodes.first() else null
             ?: return@withContext null
 
-        val epId = ep.epId
+        resolveStreamByEpisodeId(ep.epId, ep.title, audio, logContext = "$animeTitle ep $episodeNumber")
+    }
+
+    /**
+     * Resolve stream directly using a previously discovered HiAnime [epId],
+     * avoiding redundant search + episode-list requests.
+     */
+    suspend fun resolveStreamByEpisodeId(
+        epId: String,
+        episodeTitle: String,
+        audio: String,
+        logContext: String = episodeTitle
+    ): StreamSource? = withContext(Dispatchers.IO) {
         if (epId.isBlank()) return@withContext null
 
         try {
-            val srvUrl = "${Constants.HIANIME_BASE_URL}/api/theme/episode/servers?episodeId=$epId"
+            val encodedEpId = URLEncoder.encode(epId, "UTF-8")
+            val srvUrl = "${Constants.HIANIME_BASE_URL}/api/theme/episode/servers?episodeId=$encodedEpId"
             val reqSrv = Request.Builder()
                 .url(srvUrl)
                 .header("X-Requested-With", "XMLHttpRequest")
@@ -257,10 +272,10 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 try {
                     val embedUrl = try {
                         String(Base64.decode(srv.hash, Base64.DEFAULT), Charsets.UTF_8)
-                    } catch (t: Throwable) {
+                    } catch (_: IllegalArgumentException) {
                         String(java.util.Base64.getDecoder().decode(srv.hash), Charsets.UTF_8)
                     }
-                    if (!embedUrl.startsWith("http")) continue
+                    if (!embedUrl.startsWith("https://", ignoreCase = true) && !embedUrl.startsWith("http://", ignoreCase = true)) continue
 
                     val embReq = Request.Builder()
                         .url(embedUrl)
@@ -325,7 +340,7 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                                     )
                                 }
                             }
-                            android.util.Log.d("ErumiSub", "HiAnime found ${subtitles.size} subtitles for ${ep.title}")
+                            android.util.Log.d("ErumiSub", "HiAnime found ${subtitles.size} subtitles for $episodeTitle")
                             subtitles.forEach { android.util.Log.d("ErumiSub", "  - ${it.label}: ${it.url}") }
 
                             val referer = try {
@@ -358,52 +373,17 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
-            android.util.Log.e("ErumiHiAnime", "resolveStream error for '$animeTitle' ep $episodeNumber: ${e.message}", e)
+            android.util.Log.e("ErumiHiAnime", "resolveStream error for '$logContext': ${e.message}", e)
             null
         }
     }
 
     private fun pickBestMatch(query: String, candidates: List<HiAnimeSearchResult>): HiAnimeSearchResult? {
         if (candidates.isEmpty()) return null
-        val lowerQ = query.lowercase().trim()
-        val qInfo = FuzzyMatcher.parseSeasonAndPart(lowerQ)
-        val qSub = FuzzyMatcher.extractSubtitleKeywords(lowerQ)
-
         var best: HiAnimeSearchResult? = null
         var bestScore = Double.NEGATIVE_INFINITY
-
         for (item in candidates) {
-            val nameL = item.name.lowercase()
-            val slugL = item.slug.lowercase()
-            val cInfo = FuzzyMatcher.parseSeasonAndPart("$nameL ${slugL.replace('-', ' ')}")
-
-            var sim = FuzzyMatcher.titleSimilarity(lowerQ, nameL) * 100.0
-            sim += FuzzyMatcher.wordOverlapRatio(lowerQ, "$nameL ${slugL.replace('-', ' ')}") * 80.0
-
-            if (nameL == lowerQ) sim += 200.0
-            else if (nameL.startsWith(lowerQ.take(maxOf(1, lowerQ.length / 2)))) sim += 30.0
-            else if (lowerQ in nameL) sim += 15.0
-
-            if (qInfo.season != null && cInfo.season != null) {
-                if (qInfo.season == cInfo.season) sim += 500.0 else sim -= 2500.0
-            } else if (qInfo.season != null && qInfo.season > 1 && cInfo.season == 1) {
-                sim -= 2500.0
-            }
-
-            if (qInfo.part != null && cInfo.part != null) {
-                if (qInfo.part == cInfo.part) sim += 500.0 else sim -= 2500.0
-            }
-
-            if (qSub.isNotEmpty()) {
-                val fullWords = FuzzyMatcher.cleanWords("$nameL ${slugL.replace('-', ' ')}").toSet()
-                val subHits = qSub.intersect(fullWords)
-                sim += subHits.size * 80.0
-            }
-
-            if ("movie" in slugL && "movie" !in lowerQ) sim -= 60.0
-            if ("special" in slugL && "special" !in lowerQ) sim -= 50.0
-            if ("ova" in slugL && "ova" !in lowerQ) sim -= 40.0
-
+            val sim = FuzzyMatcher.scoreMatchedCandidate(query, item.name, item.slug)
             if (sim > bestScore) {
                 bestScore = sim
                 best = item

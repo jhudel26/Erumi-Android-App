@@ -49,6 +49,12 @@ class FuzzyMatcherTest {
         val info6 = FuzzyMatcher.parseSeasonAndPart(title6)
         assertNull(info6.season)
         assertNull(info6.part)
+
+        // Unrelated titles containing "new world" or "final season" must NOT be misclassified
+        assertNull(FuzzyMatcher.parseSeasonAndPart("From the New World").season)
+        assertNull(FuzzyMatcher.parseSeasonAndPart("My Show Final Season").season)
+        assertEquals(4, FuzzyMatcher.parseSeasonAndPart("Attack on Titan Final Season").season)
+        assertTrue(FuzzyMatcher.hasIncompatibleSeasonOrPart("Solo Leveling", "Solo Leveling Part 2"))
     }
 
     @Test
@@ -115,6 +121,22 @@ class FuzzyMatcherTest {
                 "kashita-maryoku-wa-revo-barai-de-kyousei-choushuu-10496"
             )
         )
+
+        // Curly apostrophe and lowercase query must still match accurately.
+        val curlyQuery = "magic repo man: dumped by my party, i\u2019ll cash in with a cute support fairy to become the strongest"
+        assertTrue(
+            FuzzyMatcher.isValidTitleMatch(
+                curlyQuery,
+                "Magic Repo Man: Dumped by My Party, I'll Cash In with a Cute Support Fairy to Become the Strongest!"
+            )
+        )
+        assertEquals("magic repo man", FuzzyMatcher.cleanForSearch(FuzzyMatcher.searchCorePrefix(curlyQuery).orEmpty()))
+
+        // Must reject unrelated short overlapping titles and TV/Movie cross-matches.
+        assertFalse(FuzzyMatcher.isValidTitleMatch("Magic Knight Rayearth", "Knight's & Magic"))
+        assertFalse(FuzzyMatcher.isValidTitleMatch("Solo Leveling", "Solo Leveling Movie", "solo-leveling-movie-123"))
+        assertTrue(FuzzyMatcher.titleSimilarity("Sōsō no Frieren", "Sosou no Frieren") < 1.0)
+        assertEquals("soso no frieren", FuzzyMatcher.cleanForSearch("Sōsō no Frieren"))
     }
 
     @Test

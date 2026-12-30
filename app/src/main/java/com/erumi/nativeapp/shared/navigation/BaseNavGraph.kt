@@ -112,19 +112,23 @@ fun BaseNavGraph(
                 visible = showBottomBar,
                 downloadsBadgeCount = downloadsBadgeCount,
                 onNavigate = { screen ->
-                    val startDestination = navController.graph.findStartDestination().id
-                    navController.navigate(screen.route) {
-                        popUpTo(startDestination) {
-                            inclusive = false
-                            saveState = false
-                        }
-                        launchSingleTop = true
-                        restoreState = false
-                    }
+                    navigateTopLevelTab(navController, screen.route)
                 }
             )
         }
     ) { innerPadding ->
         content(innerPadding, navController, currentRoute)
+    }
+}
+
+fun navigateTopLevelTab(navController: NavHostController, route: String) {
+    val startDestination = navController.graph.findStartDestination().id
+    navController.navigate(route) {
+        popUpTo(startDestination) {
+            inclusive = false
+            saveState = true
+        }
+        launchSingleTop = true
+        restoreState = true
     }
 }

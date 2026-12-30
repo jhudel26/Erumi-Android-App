@@ -3,10 +3,11 @@ package com.erumi.nativeapp.engine.sources
 import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.network.ApiClient
 import com.erumi.nativeapp.core.utils.FuzzyMatcher
+import com.erumi.nativeapp.core.utils.JsonUtils
+import com.erumi.nativeapp.core.utils.asStringOrNull
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.domain.model.Episode
 import com.erumi.nativeapp.domain.model.StreamSource
-import com.google.gson.Gson
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -17,15 +18,12 @@ import java.util.regex.Pattern
 class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : AnimeSource {
 
     override val name: String = "AniDB"
-    private val gson = Gson()
+    private val gson get() = JsonUtils.gson
 
     companion object {
         private val ANIME_SLUG_PATTERN = Pattern.compile("""anime/([a-z0-9-]+)-(\d+)""", Pattern.CASE_INSENSITIVE)
         private val M3U8_PATTERN = Pattern.compile("""file:\s*['"]([^'"]+)['"]""")
     }
-
-    private fun com.google.gson.JsonElement?.asStringOrNull(): String? =
-        if (this != null && !isJsonNull && isJsonPrimitive) asString else null
 
     override suspend fun search(query: String): List<Anime> = emptyList()
     override suspend fun getLatest(limit: Int): List<Anime> = emptyList()
@@ -60,37 +58,15 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
             }
             if (matches.isEmpty()) return@withContext null
 
-            val qInfo = FuzzyMatcher.parseSeasonAndPart(animeTitle)
-            val qSub = FuzzyMatcher.extractSubtitleKeywords(animeTitle)
             var bestId: String? = null
             var bestScore = Double.NEGATIVE_INFINITY
-            val cleanTarget = FuzzyMatcher.cleanForSearch(animeTitle)
 
             for (m in matches) {
                 val tCand = m.slug.replace("-", " ")
                 // Skip slug hits that aren't a real title match for the query.
                 if (!FuzzyMatcher.isValidTitleMatch(animeTitle, tCand, m.slug)) continue
 
-                val cInfo = FuzzyMatcher.parseSeasonAndPart(tCand)
-                var score = FuzzyMatcher.titleSimilarity(cleanTarget, tCand) * 100.0
-                score += FuzzyMatcher.wordOverlapRatio(animeTitle, tCand) * 80.0
-
-                if (qInfo.season != null && cInfo.season != null) {
-                    if (qInfo.season == cInfo.season) score += 500.0 else score -= 2000.0
-                } else if (qInfo.season != null && qInfo.season > 1 && cInfo.season == 1) {
-                    score -= 2000.0
-                }
-
-                if (qInfo.part != null && cInfo.part != null) {
-                    if (qInfo.part == cInfo.part) score += 500.0 else score -= 2000.0
-                }
-
-                if (qSub.isNotEmpty()) {
-                    val words = FuzzyMatcher.cleanWords(tCand).toSet()
-                    val hits = qSub.intersect(words)
-                    score += hits.size * 100.0
-                }
-
+                val score = FuzzyMatcher.scoreMatchedCandidate(animeTitle, tCand, m.slug)
                 if (score > bestScore) {
                     bestScore = score
                     bestId = m.id
@@ -177,6 +153,9 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
             }
             if (embedUrl.isNullOrBlank()) return@withContext null
 
+            if (!embedUrl.startsWith("https://", ignoreCase = true) && !embedUrl.startsWith("http://", ignoreCase = true)) {
+                return@withContext null
+            }
             val reqEmbed = Request.Builder()
                 .url(embedUrl)
                 .header("Referer", "${Constants.ANIDB_BASE_URL}/")
@@ -188,6 +167,10 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
             val m3u8Matcher = M3U8_PATTERN.matcher(embedPage)
             if (m3u8Matcher.find()) {
                 val streamUrl = m3u8Matcher.group(1) ?: return@withContext null
+                if (!streamUrl.startsWith("http://", ignoreCase = true) && !streamUrl.startsWith("https://", ignoreCase = true)) {
+                    return@withContext null
+                }
+                val embedReferer = ApiClient.safeOrigin(embedUrl)?.let { "$it/" } ?: "${Constants.ANIDB_BASE_URL}/"
                 return@withContext StreamSource(
                     provider = "anidb",
                     server = "AniDB Server",
@@ -195,8 +178,8 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                     directUrl = streamUrl,
                     quality = "1080p",
                     audio = audio,
-                    isHls = true,
-                    referer = "${Constants.ANIDB_BASE_URL}/"
+                    isHls = streamUrl.contains("m3u8", ignoreCase = true),
+                    referer = embedReferer
                 )
             }
             null

@@ -387,19 +387,24 @@ fun SpotlightHeroBanner(
 ) {
     val context = LocalContext.current
     val imageResolver = remember { ImageResolver.getInstance(context) }
-    var resolvedImage by remember { mutableStateOf(anime.banner ?: anime.poster) }
-    var isLoading by remember { mutableStateOf(false) }
-    val coroutineScope = rememberCoroutineScope()
+    var resolvedImage by remember(anime.id, anime.banner, anime.poster) {
+        mutableStateOf(anime.banner ?: anime.poster)
+    }
+    var isLoading by remember(anime.id, anime.banner, anime.poster) {
+        mutableStateOf(false)
+    }
 
     LaunchedEffect(anime.id, anime.banner, anime.poster) {
-        if ((anime.banner.isNullOrBlank() && anime.poster.isNullOrBlank()) && !isLoading) {
+        if (anime.banner.isNullOrBlank() && anime.poster.isNullOrBlank()) {
             isLoading = true
-            coroutineScope.launch {
+            try {
                 resolvedImage = imageResolver.resolveBannerUrl(anime) ?: imageResolver.resolvePosterUrl(anime)
+            } finally {
                 isLoading = false
             }
         } else {
             resolvedImage = anime.banner ?: anime.poster
+            isLoading = false
         }
     }
 

@@ -6,13 +6,17 @@ import android.util.Log
 import androidx.core.content.pm.PackageInfoCompat
 import com.google.gson.Gson
 import com.google.gson.JsonSyntaxException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.CacheControl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
+import java.util.Locale
 import java.util.concurrent.TimeUnit
+
+private const val MAX_MANIFEST_BYTES = 256 * 1024L
 
 /**
  * Checks the Cloudflare R2 update manifest and evaluates version eligibility
@@ -29,13 +33,12 @@ class UpdateChecker(
     ): UpdateCheckResult = withContext(Dispatchers.IO) {
         val (installedCode, installedName) = getInstalledVersion()
 
-        runCatching {
+        try {
             val request = Request.Builder()
                 .url(manifestUrl)
                 .get()
                 .cacheControl(CacheControl.FORCE_NETWORK)
                 .header("Accept", "application/json")
-                .header("Cache-Control", "no-cache, no-store, must-revalidate")
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -45,7 +48,28 @@ class UpdateChecker(
                     )
                 }
 
-                val body = response.body?.string()?.trim().orEmpty()
+                val responseBody = response.body
+                    ?: return@withContext UpdateCheckResult.Error("Empty update manifest")
+                val contentLength = responseBody.contentLength()
+                if (contentLength > MAX_MANIFEST_BYTES) {
+                    return@withContext UpdateCheckResult.Error("Update manifest exceeds maximum size")
+                }
+                val bytes = responseBody.byteStream().use { input ->
+                    val out = java.io.ByteArrayOutputStream()
+                    val buf = ByteArray(4096)
+                    var total = 0L
+                    while (true) {
+                        val read = input.read(buf)
+                        if (read == -1) break
+                        total += read
+                        if (total > MAX_MANIFEST_BYTES) {
+                            return@withContext UpdateCheckResult.Error("Update manifest exceeds maximum size")
+                        }
+                        out.write(buf, 0, read)
+                    }
+                    out.toByteArray()
+                }
+                val body = bytes.toString(Charsets.UTF_8).trim()
                 if (body.isEmpty()) {
                     return@withContext UpdateCheckResult.Error("Empty update manifest")
                 }
@@ -69,7 +93,9 @@ class UpdateChecker(
 
                 evaluateManifest(manifest, installedCode, installedName)
             }
-        }.getOrElse { throwable ->
+        } catch (e: CancellationException) {
+            throw e
+        } catch (throwable: Throwable) {
             val msg = when (throwable) {
                 is IOException -> "Unable to reach update server. Check your internet connection."
                 else -> "Failed to check for updates: ${throwable.message ?: throwable.javaClass.simpleName}"
@@ -127,6 +153,7 @@ class UpdateChecker(
             OkHttpClient.Builder()
                 .connectTimeout(UpdateConfig.CONNECT_TIMEOUT_SEC, TimeUnit.SECONDS)
                 .readTimeout(UpdateConfig.READ_TIMEOUT_SEC, TimeUnit.SECONDS)
+                .callTimeout(UpdateConfig.READ_TIMEOUT_SEC + 15L, TimeUnit.SECONDS)
                 .followRedirects(true)
                 .followSslRedirects(false)
                 .addNetworkInterceptor { chain ->
@@ -136,7 +163,7 @@ class UpdateChecker(
                         throw IOException("Insecure update URL rejected: ${url.scheme}")
                     }
                     val allowed = UpdateConfig.allowedHosts
-                    val host = url.host.lowercase()
+                    val host = url.host.lowercase(Locale.US)
                     if (allowed.isEmpty() || host !in allowed) {
                         throw IOException("Untrusted update redirect host rejected: $host")
                     }

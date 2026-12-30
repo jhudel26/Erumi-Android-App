@@ -103,6 +103,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                     is Resource.Error -> {
                         _uiState.update {
                             it.copy(
+                                searchResults = emptyList(),
                                 isSearching = false,
                                 error = resource.message
                             )

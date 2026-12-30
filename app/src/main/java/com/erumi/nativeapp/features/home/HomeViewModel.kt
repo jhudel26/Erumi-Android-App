@@ -54,12 +54,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         observeContinueWatching()
     }
 
-    fun isOnline(): Boolean {
-        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    fun isOnline(): Boolean = com.erumi.nativeapp.core.utils.isDeviceOnline(getApplication())
 
     fun refresh() {
         animeRepo.invalidateHomeCaches()
@@ -135,10 +130,15 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         val combined = (items.take(6) + current.latestReleases.take(3))
                             .distinctBy { it.title }
                             .take(6)
-                        var spotlight = if (combined.isNotEmpty()) combined else current.spotlightAnime
-                        if (!hasShuffledSpotlight && spotlight.size > 1) {
-                            hasShuffledSpotlight = true
-                            spotlight = spotlight.shuffled()
+                        val spotlight = if (combined.isNotEmpty()) {
+                            if (current.spotlightAnime.isEmpty() || !hasShuffledSpotlight) {
+                                hasShuffledSpotlight = true
+                                combined.shuffled()
+                            } else {
+                                current.spotlightAnime
+                            }
+                        } else {
+                            current.spotlightAnime
                         }
                         current.copy(
                             popularAnime = items,

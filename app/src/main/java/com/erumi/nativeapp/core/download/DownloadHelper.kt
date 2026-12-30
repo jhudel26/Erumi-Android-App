@@ -52,12 +52,4 @@ object DownloadHelper {
             notificationManager.areNotificationsEnabled()
         }
     }
-
-    /**
-     * Check if downloads can reliably run in background (E4):
-     * Requires battery optimization exemption AND notification permissions.
-     */
-    fun canDownloadInBackground(context: Context): Boolean {
-        return isIgnoringBatteryOptimizations(context) && areNotificationsEnabled(context)
-    }
 }

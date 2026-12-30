@@ -6,9 +6,12 @@ import androidx.lifecycle.viewModelScope
 import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.domain.model.DownloadItem
 import com.erumi.nativeapp.domain.model.DownloadStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -39,59 +42,30 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
 
     init {
         viewModelScope.launch {
-            libraryRepo.downloadsFlow.collect { items ->
-                val grouped = items
-                    .groupBy { it.animeTitle.trim().lowercase() }
-                    .map { (_, epList) ->
-                        val sortedEps = epList.sortedBy { it.episodeNumber }
-                        val displayTitle = sortedEps.first().animeTitle.trim()
-                        val poster = sortedEps.firstOrNull { !it.poster.isNullOrBlank() }?.poster
-                        val animeId = sortedEps.first().animeId
-                        val completed = sortedEps.count { it.status == DownloadStatus.COMPLETED }
-                        val downloading = sortedEps.count {
-                            it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING
-                        }
-                        val failed = sortedEps.count { it.status == DownloadStatus.FAILED }
-                        val totalBytes = sortedEps.sumOf { it.downloadedBytes }
-                        val isAnyDownloading = downloading > 0
-                        val avgProgress = if (downloading > 0) {
-                            val activeEps = sortedEps.filter {
-                                it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING
-                            }
-                            activeEps.sumOf { it.progress } / activeEps.size.coerceAtLeast(1)
-                        } else {
-                            100
-                        }
-
-                        AnimeDownloadGroup(
-                            animeId = animeId,
-                            animeTitle = displayTitle,
-                            poster = poster,
-                            episodes = sortedEps,
-                            completedCount = completed,
-                            downloadingCount = downloading,
-                            failedCount = failed,
-                            totalDownloadedBytes = totalBytes,
-                            isAnyDownloading = isAnyDownloading,
-                            overallProgress = avgProgress
+            libraryRepo.downloadsFlow
+                .map { items -> consolidateAnimeDownloads(items) to items }
+                .flowOn(Dispatchers.Default)
+                .collect { (grouped, items) ->
+                    _uiState.update {
+                        it.copy(
+                            animeGroups = grouped,
+                            rawDownloads = items,
+                            isLoading = false
                         )
                     }
-
-                _uiState.update {
-                    it.copy(
-                        animeGroups = grouped,
-                        rawDownloads = items,
-                        isLoading = false
-                    )
                 }
-            }
         }
     }
 
     fun deleteAnimeGroup(group: AnimeDownloadGroup) {
         viewModelScope.launch {
-            group.episodes.forEach { ep ->
-                libraryRepo.deleteDownload(ep.id)
+            val groupKey = group.animeTitle.trim().lowercase().ifBlank { group.animeId }
+            val matchingIds = _uiState.value.rawDownloads
+                .filter { it.animeTitle.trim().lowercase().ifBlank { it.animeId } == groupKey }
+                .map { it.id }
+                .ifEmpty { group.episodes.map { it.id } }
+            matchingIds.distinct().forEach { id ->
+                libraryRepo.deleteDownload(id)
             }
         }
     }
@@ -129,7 +103,11 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
     fun pauseGroup(group: AnimeDownloadGroup) {
         viewModelScope.launch {
             group.episodes
-                .filter { it.status == DownloadStatus.DOWNLOADING || it.status == DownloadStatus.PENDING }
+                .filter {
+                    it.status == DownloadStatus.DOWNLOADING ||
+                        it.status == DownloadStatus.PENDING ||
+                        it.status == DownloadStatus.QUEUED
+                }
                 .forEach { libraryRepo.pauseDownload(it.id) }
         }
     }
@@ -141,4 +119,73 @@ class DownloadsViewModel(application: Application) : AndroidViewModel(applicatio
                 .forEach { libraryRepo.resumeDownload(it.id) }
         }
     }
+}
+
+private fun animeStatusPriority(status: DownloadStatus): Int = when (status) {
+    DownloadStatus.COMPLETED -> 5
+    DownloadStatus.DOWNLOADING -> 4
+    DownloadStatus.PENDING, DownloadStatus.QUEUED -> 3
+    DownloadStatus.PAUSED -> 2
+    DownloadStatus.FAILED -> 1
+    DownloadStatus.CANCELLED -> 0
+}
+
+internal fun consolidateAnimeDownloads(items: List<DownloadItem>): List<AnimeDownloadGroup> {
+    return items
+        .filter { it.status != DownloadStatus.CANCELLED }
+        .groupBy { it.animeTitle.trim().lowercase().ifBlank { it.animeId } }
+        .map { (_, epList) ->
+            val consolidatedEps = epList
+                .groupBy { it.episodeNumber }
+                .values
+                .map { candidates ->
+                    candidates.maxWith(
+                        compareBy<DownloadItem> { animeStatusPriority(it.status) }
+                            .thenBy { it.progress }
+                            .thenBy { it.downloadedBytes }
+                    )
+                }
+                .sortedBy { it.episodeNumber }
+
+            val displayTitle = consolidatedEps.first().animeTitle.trim()
+                .ifBlank { consolidatedEps.first().animeId }
+            val poster = consolidatedEps.firstOrNull { !it.poster.isNullOrBlank() }?.poster
+            val animeId = consolidatedEps.first().animeId
+            val completed = consolidatedEps.count { it.status == DownloadStatus.COMPLETED }
+            val downloading = consolidatedEps.count {
+                it.status == DownloadStatus.DOWNLOADING ||
+                    it.status == DownloadStatus.PENDING ||
+                    it.status == DownloadStatus.QUEUED
+            }
+            val failed = consolidatedEps.count { it.status == DownloadStatus.FAILED }
+            val totalBytes = consolidatedEps.sumOf { it.downloadedBytes }
+            val isAnyDownloading = downloading > 0
+            val avgProgress = when {
+                downloading > 0 -> {
+                    val activeEps = consolidatedEps.filter {
+                        it.status == DownloadStatus.DOWNLOADING ||
+                            it.status == DownloadStatus.PENDING ||
+                            it.status == DownloadStatus.QUEUED
+                    }
+                    activeEps.sumOf { it.progress } / activeEps.size.coerceAtLeast(1)
+                }
+                consolidatedEps.isNotEmpty() && completed == consolidatedEps.size -> 100
+                consolidatedEps.isNotEmpty() -> consolidatedEps.sumOf { it.progress } / consolidatedEps.size
+                else -> 0
+            }
+
+            AnimeDownloadGroup(
+                animeId = animeId,
+                animeTitle = displayTitle,
+                poster = poster,
+                episodes = consolidatedEps,
+                completedCount = completed,
+                downloadingCount = downloading,
+                failedCount = failed,
+                totalDownloadedBytes = totalBytes,
+                isAnyDownloading = isAnyDownloading,
+                overallProgress = avgProgress
+            )
+        }
+        .sortedBy { it.animeTitle.lowercase(java.util.Locale.US) }
 }

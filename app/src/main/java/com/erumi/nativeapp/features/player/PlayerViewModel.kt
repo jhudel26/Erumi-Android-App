@@ -118,6 +118,17 @@ class PlayerViewModel(
                         selectedSubtitleLang = userSettings.defaultSubtitleLang
                     )
                 }
+                exoPlayer?.let { player ->
+                    val disableText = userSettings.defaultSubtitleLang.equals("off", ignoreCase = true)
+                    player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableText)
+                        .apply {
+                            if (!disableText) {
+                                setPreferredTextLanguage(userSettings.defaultSubtitleLang)
+                            }
+                        }
+                        .build()
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -169,10 +180,17 @@ class PlayerViewModel(
 
     private fun initPlayer() {
         exoPlayer?.release()
+        val audioAttributes = androidx.media3.common.AudioAttributes.Builder()
+            .setUsage(C.USAGE_MEDIA)
+            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+            .build()
         val player = ExoPlayer.Builder(getApplication())
+            .setAudioAttributes(audioAttributes, true)
+            .setHandleAudioBecomingNoisy(true)
             .setSeekForwardIncrementMs(10_000)
             .setSeekBackIncrementMs(10_000)
             .build()
+        player.setPlaybackSpeed(_uiState.value.playbackSpeed)
 
         val initialDisableText = userSettings.defaultSubtitleLang.equals("off", ignoreCase = true)
         player.trackSelectionParameters = player.trackSelectionParameters
@@ -368,17 +386,6 @@ class PlayerViewModel(
                 ?: libraryRepo.getDownloadById("${resolvedAnimeId}_$episodeNumber")
 
             val stream = if (downloaded != null && downloaded.status == DownloadStatus.COMPLETED && downloaded.streamUrl.isNotBlank()) {
-                val subs = if (downloaded.subtitles.isNotEmpty()) {
-                    downloaded.subtitles
-                } else {
-                    try {
-                        animeRepo.resolveStream(animeTitle, episodeNumber, audioPref)?.subtitles ?: emptyList()
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                        emptyList()
-                    }
-                }
                 StreamSource(
                     provider = "OfflineCache",
                     url = downloaded.streamUrl,
@@ -386,7 +393,7 @@ class PlayerViewModel(
                     audio = audioPref,
                     isHls = downloaded.streamUrl.contains(".m3u8", ignoreCase = true),
                     referer = ErumiDataSourceFactory.defaultRefererFor(downloaded.streamUrl),
-                    subtitles = subs
+                    subtitles = downloaded.subtitles
                 )
             } else {
                 try {
@@ -437,12 +444,12 @@ class PlayerViewModel(
         subtitles: List<SubtitleTrack>,
         selectedId: String
     ): List<MediaItem.SubtitleConfiguration> {
-        if (selectedId == "off") return emptyList()
         return subtitles.mapNotNull { sub ->
             if (sub.url.isBlank()) return@mapNotNull null
+            val cleanSubPath = sub.url.substringBefore('?').substringBefore('#')
             val mimeType = when {
-                sub.url.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
-                sub.url.endsWith(".ttml", ignoreCase = true) || sub.url.endsWith(".xml", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
+                cleanSubPath.endsWith(".srt", ignoreCase = true) -> MimeTypes.APPLICATION_SUBRIP
+                cleanSubPath.endsWith(".ttml", ignoreCase = true) || cleanSubPath.endsWith(".xml", ignoreCase = true) -> MimeTypes.APPLICATION_TTML
                 else -> MimeTypes.TEXT_VTT
             }
             MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
@@ -475,11 +482,12 @@ class PlayerViewModel(
         val mediaSource = DefaultMediaSourceFactory(dataSourceFactory)
             .createMediaSource(mediaItemBuilder.build())
 
-        player.setMediaSource(mediaSource)
-        player.prepare()
         if (startPosMs > 0) {
-            player.seekTo(startPosMs)
+            player.setMediaSource(mediaSource, startPosMs)
+        } else {
+            player.setMediaSource(mediaSource)
         }
+        player.prepare()
         player.playWhenReady = true
     }
 
@@ -488,7 +496,7 @@ class PlayerViewModel(
         progressTrackerJob = viewModelScope.launch {
             while (isActive) {
                 val player = exoPlayer
-                if (player != null && player.playbackState == Player.STATE_READY) {
+                if (player != null && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(0L)
                     _playbackPositionMs.value = pos
@@ -596,32 +604,44 @@ class PlayerViewModel(
                 )
             }
         } else {
-            val currentStream = _uiState.value.currentStream
-            if (currentStream != null && sub.url.isNotBlank()) {
-                val currentPosition = player.currentPosition
-                _uiState.update {
-                    it.copy(
-                        selectedSubtitleLang = sub.language,
-                        selectedSubtitleId = sub.id,
-                        availableSubtitles = it.availableSubtitles.map { track ->
-                            track.copy(isSelected = track.id == sub.id)
+            val builder = player.trackSelectionParameters.buildUpon()
+                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            val groups = player.currentTracks.groups
+            var matchedGroupAndTrack: Pair<Int, Int>? = null
+            if (sub.groupIndex in groups.indices) {
+                val candidateGroup = groups[sub.groupIndex]
+                if (candidateGroup.type == C.TRACK_TYPE_TEXT &&
+                    sub.trackIndex in 0 until candidateGroup.mediaTrackGroup.length
+                ) {
+                    matchedGroupAndTrack = sub.groupIndex to sub.trackIndex
+                }
+            }
+            if (matchedGroupAndTrack == null) {
+                for ((gIdx, group) in groups.withIndex()) {
+                    if (group.type != C.TRACK_TYPE_TEXT) continue
+                    val trackGroup = group.mediaTrackGroup
+                    for (tIdx in 0 until trackGroup.length) {
+                        val fmt = trackGroup.getFormat(tIdx)
+                        val fmtLabel = fmt.label.orEmpty()
+                        val fmtLang = fmt.language.orEmpty()
+                        if ((fmtLabel.isNotBlank() && fmtLabel.equals(sub.label, ignoreCase = true)) &&
+                            (fmtLang.isBlank() || fmtLang.equals(sub.language, ignoreCase = true))
+                        ) {
+                            matchedGroupAndTrack = gIdx to tIdx
+                            break
                         }
-                    )
+                    }
+                    if (matchedGroupAndTrack != null) break
                 }
-                playStream(currentStream, currentPosition)
-            } else {
-                val builder = player.trackSelectionParameters.buildUpon()
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                val groups = player.currentTracks.groups
-                if (sub.groupIndex in groups.indices) {
-                    val group = groups[sub.groupIndex]
-                    builder.setOverrideForType(
-                        TrackSelectionOverride(group.mediaTrackGroup, listOf(sub.trackIndex))
-                    )
-                } else if (sub.language.isNotBlank() && sub.language != "und") {
-                    builder.setPreferredTextLanguage(sub.language)
-                }
+            }
+
+            if (matchedGroupAndTrack != null) {
+                val (gIdx, tIdx) = matchedGroupAndTrack
+                val group = groups[gIdx]
+                builder.setOverrideForType(
+                    TrackSelectionOverride(group.mediaTrackGroup, listOf(tIdx))
+                )
                 player.trackSelectionParameters = builder.build()
                 _uiState.update {
                     it.copy(
@@ -631,6 +651,35 @@ class PlayerViewModel(
                             track.copy(isSelected = track.id == sub.id)
                         }
                     )
+                }
+            } else {
+                val currentStream = _uiState.value.currentStream
+                if (currentStream != null && sub.url.isNotBlank()) {
+                    val currentPosition = player.currentPosition
+                    _uiState.update {
+                        it.copy(
+                            selectedSubtitleLang = sub.language,
+                            selectedSubtitleId = sub.id,
+                            availableSubtitles = it.availableSubtitles.map { track ->
+                                track.copy(isSelected = track.id == sub.id)
+                            }
+                        )
+                    }
+                    playStream(currentStream, currentPosition)
+                } else {
+                    if (sub.language.isNotBlank() && sub.language != "und") {
+                        builder.setPreferredTextLanguage(sub.language)
+                    }
+                    player.trackSelectionParameters = builder.build()
+                    _uiState.update {
+                        it.copy(
+                            selectedSubtitleLang = sub.language,
+                            selectedSubtitleId = sub.id,
+                            availableSubtitles = it.availableSubtitles.map { track ->
+                                track.copy(isSelected = track.id == sub.id)
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -661,10 +710,12 @@ class PlayerViewModel(
     }
 
     fun playNextEpisode() {
+        val cur = _uiState.value
+        val maxEp = cur.totalEpisodes.coerceAtLeast(cur.episodes.maxOfOrNull { it.episodeNumber } ?: cur.currentEpisodeNumber)
+        if (cur.currentEpisodeNumber >= maxEp) return
         persistProgressNow()
         ensurePlayerInitialized()
-        val nextEp = _uiState.value.currentEpisodeNumber + 1
-        loadEpisodesAndStream(nextEp)
+        loadEpisodesAndStream(cur.currentEpisodeNumber + 1)
     }
 
     fun playPrevEpisode() {
@@ -688,9 +739,10 @@ class PlayerViewModel(
 
     fun retryPlayback() {
         val cur = _uiState.value
+        val savedPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
         animeRepo.invalidateStreamCache(animeTitle, cur.currentEpisodeNumber, cur.selectedAudio)
         ensurePlayerInitialized()
-        loadEpisodesAndStream(cur.currentEpisodeNumber)
+        loadEpisodesAndStream(cur.currentEpisodeNumber, preservePositionMs = savedPos.takeIf { it > 0L })
     }
 
     fun releasePlayer() {

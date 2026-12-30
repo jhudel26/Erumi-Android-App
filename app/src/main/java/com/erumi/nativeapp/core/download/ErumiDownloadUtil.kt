@@ -1,6 +1,8 @@
 package com.erumi.nativeapp.core.download
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -29,8 +31,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
 object ErumiDownloadUtil {
@@ -73,11 +77,39 @@ object ErumiDownloadUtil {
         replacingIds.remove(downloadId)
     }
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    private fun <T> runOnMainThreadBlocking(block: () -> T): T {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return block()
+        }
+        val latch = CountDownLatch(1)
+        var result: Result<T>? = null
+        mainHandler.post {
+            result = runCatching(block)
+            latch.countDown()
+        }
+        if (!latch.await(10, TimeUnit.SECONDS)) {
+            throw IllegalStateException("Timed out waiting for DownloadManager on main thread")
+        }
+        return result!!.getOrThrow()
+    }
+
+    private fun postToMainThread(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            block()
+        } else {
+            mainHandler.post(block)
+        }
+    }
+
     fun hasDownload(context: Context, downloadId: String): Boolean {
         return try {
             val manager = getDownloadManager(context)
-            manager.currentDownloads.any { it.request.id == downloadId } ||
-                manager.downloadIndex.getDownload(downloadId) != null
+            runOnMainThreadBlocking {
+                manager.currentDownloads.any { it.request.id == downloadId } ||
+                    manager.downloadIndex.getDownload(downloadId) != null
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed checking download existence: $downloadId", e)
             false
@@ -90,12 +122,17 @@ object ErumiDownloadUtil {
             val appContext = context.applicationContext
             progressPollerJob = activeScope().launch {
                 while (isActive) {
-                    val currentDownloads = manager.currentDownloads
-                    val activeDownloads = currentDownloads.filter {
-                        it.state == Download.STATE_DOWNLOADING ||
-                            it.state == Download.STATE_QUEUED ||
-                            it.state == Download.STATE_RESTARTING
-                    }
+                    val activeDownloads = runCatching {
+                        runOnMainThreadBlocking {
+                            manager.currentDownloads.filter {
+                                it.state == Download.STATE_DOWNLOADING ||
+                                    it.state == Download.STATE_QUEUED ||
+                                    it.state == Download.STATE_RESTARTING
+                            }
+                        }
+                    }.onFailure {
+                        Log.w(TAG, "Stopping progress poller", it)
+                    }.getOrNull() ?: break
                     if (activeDownloads.isEmpty()) {
                         break
                     }
@@ -163,13 +200,16 @@ object ErumiDownloadUtil {
             val appContext = context.applicationContext
             val upstreamFactory = ErumiDataSourceFactory()
             val executor = Executors.newFixedThreadPool(3).also { downloadExecutor = it }
-            manager = DownloadManager(
-                appContext,
-                getDatabaseProvider(appContext),
-                getDownloadCache(appContext),
-                upstreamFactory,
-                executor
-            ).apply {
+            val provider = getDatabaseProvider(appContext)
+            val cache = getDownloadCache(appContext)
+            manager = runOnMainThreadBlocking {
+                DownloadManager(
+                    appContext,
+                    provider,
+                    cache,
+                    upstreamFactory,
+                    executor
+                ).apply {
                 maxParallelDownloads = 3
                 addListener(object : DownloadManager.Listener {
                     override fun onDownloadChanged(
@@ -230,6 +270,7 @@ object ErumiDownloadUtil {
                     }
                 })
             }
+            }
             downloadManager = manager
         }
         return manager
@@ -242,7 +283,11 @@ object ErumiDownloadUtil {
             Requirements(0)
         }
         try {
-            getDownloadManager(context).requirements = req
+            val manager = getDownloadManager(context)
+            postToMainThread {
+                runCatching { manager.requirements = req }
+                    .onFailure { Log.w(TAG, "Failed to update download requirements", it) }
+            }
         } catch (e: Exception) {
             Log.w(TAG, "Failed to update download requirements", e)
         }
@@ -250,11 +295,15 @@ object ErumiDownloadUtil {
 
     fun pauseDownload(context: Context, downloadId: String) {
         try {
-            val downloadManager = getDownloadManager(context)
-            val download = downloadManager.currentDownloads.firstOrNull { it.request.id == downloadId }
-            if (download != null) {
-                downloadManager.setStopReason(downloadId, 1)
-                Log.d(TAG, "Paused download: $downloadId")
+            val manager = getDownloadManager(context)
+            postToMainThread {
+                runCatching {
+                    val download = manager.currentDownloads.firstOrNull { it.request.id == downloadId }
+                    if (download != null) {
+                        manager.setStopReason(downloadId, 1)
+                        Log.d(TAG, "Paused download: $downloadId")
+                    }
+                }.onFailure { Log.e(TAG, "Failed to pause download: $downloadId", it) }
             }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to pause download: $downloadId", e)
@@ -263,21 +312,15 @@ object ErumiDownloadUtil {
 
     fun resumeDownload(context: Context, downloadId: String) {
         try {
-            val downloadManager = getDownloadManager(context)
-            downloadManager.setStopReason(downloadId, 0)
-            Log.d(TAG, "Resumed download: $downloadId")
+            val manager = getDownloadManager(context)
+            postToMainThread {
+                runCatching {
+                    manager.setStopReason(downloadId, 0)
+                    Log.d(TAG, "Resumed download: $downloadId")
+                }.onFailure { Log.e(TAG, "Failed to resume download: $downloadId", it) }
+            }
         } catch (e: Exception) {
             Log.e(TAG, "Failed to resume download: $downloadId", e)
-        }
-    }
-
-    fun getDownloadState(context: Context, downloadId: String): Int? {
-        return try {
-            val downloadManager = getDownloadManager(context)
-            downloadManager.currentDownloads.firstOrNull { it.request.id == downloadId }?.state
-        } catch (e: Exception) {
-            Log.e(TAG, "Failed to get download state: $downloadId", e)
-            null
         }
     }
 
@@ -299,10 +342,19 @@ object ErumiDownloadUtil {
         synchronized(scopeLock) {
             scope.cancel()
         }
-        runCatching { downloadManager?.release() }
+        val manager = downloadManager
         downloadManager = null
-        runCatching { downloadExecutor?.shutdownNow() }
+        if (manager != null) {
+            runCatching { runOnMainThreadBlocking { manager.release() } }
+        }
+        val executor = downloadExecutor
         downloadExecutor = null
+        if (executor != null) {
+            runCatching {
+                executor.shutdownNow()
+                executor.awaitTermination(2, TimeUnit.SECONDS)
+            }
+        }
         runCatching { downloadCache?.release() }
         downloadCache = null
         databaseProvider = null

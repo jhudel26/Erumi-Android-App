@@ -85,47 +85,10 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
             if (validResults.isEmpty()) return@withContext null
 
-            val expected = cleanT.lowercase().replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
-            val expectedNoThe = expected.removePrefix("the-")
             var bestSlug: String? = null
-            var bestScore = Int.MIN_VALUE
-            val qInfo = FuzzyMatcher.parseSeasonAndPart(cleanT)
-            val qSubs = FuzzyMatcher.extractSubtitleKeywords(cleanT)
-
+            var bestScore = Double.NEGATIVE_INFINITY
             for (r in validResults) {
-                var score = 0
-                val slug = r.slug.lowercase()
-                val slugNoThe = slug.removePrefix("the-")
-                val t = r.title.lowercase()
-                val cInfo = FuzzyMatcher.parseSeasonAndPart("$t ${slug.replace("-", " ")}")
-
-                score += (FuzzyMatcher.titleSimilarity(cleanT, r.title) * 100).toInt()
-                score += (FuzzyMatcher.wordOverlapRatio(cleanT, "$t ${slug.replace("-", " ")}") * 80).toInt()
-
-                if (slug == expected || slugNoThe == expectedNoThe) score += 2500
-                else if (t == cleanT.lowercase()) score += 2000
-                else if (slug.startsWith(expected) || expected.startsWith(slug)) score += 1200
-                else if (cleanT.lowercase() in t || t in cleanT.lowercase()) score += 800
-
-                if (qInfo.season != null && cInfo.season != null) {
-                    if (qInfo.season == cInfo.season) score += 1500 else score -= 4000
-                } else if (qInfo.season != null && qInfo.season > 1 && cInfo.season == 1) {
-                    score -= 4000
-                }
-
-                if (qInfo.part != null && cInfo.part != null) {
-                    if (qInfo.part == cInfo.part) score += 1500 else score -= 4000
-                }
-
-                if (qSubs.isNotEmpty()) {
-                    val fullWords = FuzzyMatcher.cleanWords("$t ${slug.replace("-", " ")}").toSet()
-                    val subHits = qSubs.intersect(fullWords)
-                    score += subHits.size * 200
-                }
-
-                if ("movie" in slug || "movie" in t) score -= 700
-                if ("special" in slug || "special" in t) score -= 600
-
+                val score = FuzzyMatcher.scoreMatchedCandidate(cleanT, r.title, r.slug)
                 if (score > bestScore) {
                     bestScore = score
                     bestSlug = r.slug
@@ -133,7 +96,7 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             }
 
             // Hard floor: refuse a weak "best" so we don't stream a different series.
-            if (bestSlug.isNullOrBlank() || bestScore < 55) return@withContext null
+            if (bestSlug.isNullOrBlank() || bestScore < 55.0) return@withContext null
 
             val watchUrl = "${Constants.ANINEKO_BASE_URL}/watch/$bestSlug/ep-$episodeNumber"
             val watchReq = Request.Builder()
@@ -161,6 +124,7 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             val embedUrls = preferredEmbeds.ifEmpty { fallbackEmbeds }
 
             for (embed in embedUrls) {
+                if (!embed.startsWith("https://", ignoreCase = true) && !embed.startsWith("http://", ignoreCase = true)) continue
                 try {
                     val embedReq = Request.Builder()
                         .url(embed)
@@ -174,13 +138,10 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                     for (pattern in HLS_PATTERNS) {
                         val m = pattern.matcher(embedHtml)
                         if (m.find()) {
-                            val hlsUrl = m.group(1) ?: continue
-                            val origin = try {
-                                val parsedOrigin = URI(embed.trim())
-                                "${parsedOrigin.scheme}://${parsedOrigin.host}/"
-                            } catch (e: Exception) {
-                                "${Constants.ANINEKO_BASE_URL}/"
-                            }
+                            val hlsUrl = m.group(1)?.replace("\\/", "/") ?: continue
+                            if (!hlsUrl.startsWith("https://", ignoreCase = true) && !hlsUrl.startsWith("http://", ignoreCase = true)) continue
+                            val origin = ApiClient.safeOrigin(embed.trim())?.let { "$it/" }
+                                ?: "${Constants.ANINEKO_BASE_URL}/"
                             return@withContext StreamSource(
                                 provider = "anineko",
                                 server = "AniNeko Server",
@@ -188,7 +149,7 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                                 directUrl = hlsUrl,
                                 quality = "Auto",
                                 audio = audio,
-                                isHls = true,
+                                isHls = hlsUrl.contains("m3u8", ignoreCase = true),
                                 referer = origin
                             )
                         }

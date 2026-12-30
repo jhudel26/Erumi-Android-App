@@ -269,10 +269,11 @@ fun PlayerScreen(
     LaunchedEffect(autoPlayCountdown, isLifecyclePaused) {
         val count = autoPlayCountdown ?: return@LaunchedEffect
         if (isLifecyclePaused) return@LaunchedEffect
-        if (count > 0) {
+        if (count > 1) {
             delay(1000)
             autoPlayCountdown = count - 1
         } else {
+            delay(1000)
             val nextEp = state.currentEpisodeNumber + 1
             autoPlayCountdown = null
             if (nextEp <= state.totalEpisodes) {
@@ -1063,11 +1064,12 @@ private fun PlayerSidePanel(
 
         when (activeSheet) {
             PlayerSheetType.EPISODES -> {
+                val uniqueEps = remember(state.episodes) { state.episodes.distinctBy { it.episodeNumber } }
                 LazyColumn(
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(state.episodes, key = { it.episodeNumber }) { ep ->
+                    items(uniqueEps, key = { it.episodeNumber }) { ep ->
                         val isCurrent = ep.episodeNumber == state.currentEpisodeNumber
                         Row(
                             modifier = Modifier

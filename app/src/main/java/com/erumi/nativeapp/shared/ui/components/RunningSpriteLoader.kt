@@ -34,6 +34,8 @@ import com.erumi.nativeapp.R
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -64,8 +66,13 @@ private val RUN_SPRITE_FRAMES = listOf(
     R.drawable.run_24
 )
 
+private val spriteLoadMutex = Mutex()
 @Volatile
 private var cachedSpriteFrames: List<ImageBitmap>? = null
+
+fun clearRunningSpriteCache() {
+    cachedSpriteFrames = null
+}
 
 @Composable
 fun RunningSpriteLoader(
@@ -81,15 +88,29 @@ fun RunningSpriteLoader(
 
     LaunchedEffect(resources) {
         if (bitmaps.isEmpty()) {
-            val loaded = withContext(Dispatchers.Default) {
-                RUN_SPRITE_FRAMES.mapNotNull { resId ->
-                    runCatching {
-                        BitmapFactory.decodeResource(resources, resId)?.asImageBitmap()
-                    }.getOrNull()
+            val loaded = spriteLoadMutex.withLock {
+                cachedSpriteFrames ?: withContext(Dispatchers.IO) {
+                    val maxTargetPx = (128f * resources.displayMetrics.density).roundToInt().coerceIn(128, 384)
+                    RUN_SPRITE_FRAMES.mapNotNull { resId ->
+                        runCatching {
+                            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                            BitmapFactory.decodeResource(resources, resId, boundsOpts)
+                            var sampleSize = 1
+                            val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
+                            while (maxDim / sampleSize > maxTargetPx) {
+                                sampleSize *= 2
+                            }
+                            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+                            BitmapFactory.decodeResource(resources, resId, decodeOpts)?.asImageBitmap()
+                        }.getOrNull()
+                    }
+                }.also { frames ->
+                    if (frames.isNotEmpty()) {
+                        cachedSpriteFrames = frames
+                    }
                 }
             }
             if (loaded.isNotEmpty()) {
-                cachedSpriteFrames = loaded
                 bitmaps = loaded
             }
         }

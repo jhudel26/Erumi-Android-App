@@ -53,14 +53,13 @@ fun ErumiTheme(
         DarkCinemaPalette
     }
 
-    if (ErumiColorsHolder.current != palette) {
-        ErumiColorsHolder.current = palette
-    }
-
     val colorScheme = buildColorScheme(palette)
     val view = LocalView.current
     if (!view.isInEditMode) {
         SideEffect {
+            if (ErumiColorsHolder.current != palette) {
+                ErumiColorsHolder.current = palette
+            }
             val activity = view.context.findActivity() ?: return@SideEffect
             val insetsController = WindowCompat.getInsetsController(activity.window, view)
             insetsController.isAppearanceLightStatusBars = false

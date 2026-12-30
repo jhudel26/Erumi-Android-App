@@ -2,10 +2,12 @@
 
 import android.content.Context
 import android.util.Log
+import androidx.room.withTransaction
 import com.erumi.nativeapp.core.database.AppDatabase
 import com.erumi.nativeapp.core.database.entity.ImageCacheEntity
 import com.erumi.nativeapp.core.image.providers.JikanArtworkProvider
 import com.erumi.nativeapp.core.image.providers.KitsuArtworkProvider
+import com.erumi.nativeapp.core.utils.FuzzyMatcher
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.engine.sources.AniListSource
 import com.erumi.nativeapp.manga.domain.models.Manga
@@ -13,8 +15,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.net.URI
 import java.util.Collections
 import java.util.LinkedHashMap
+import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -41,72 +45,74 @@ class ImageResolver(private val context: Context) {
     private val CACHE_EXPIRY_MS = 7 * 24 * 60 * 60 * 1000L
 
     suspend fun resolvePosterUrl(anime: Anime): String? = withContext(Dispatchers.IO) {
-        val animeId = anime.id
-        ongoingResolutions[animeId]?.let { return@withContext it }
+        val cacheKey = "anime:${anime.id}"
+        ongoingResolutions[cacheKey]?.let { return@withContext it }
 
-        inProgressPoster[animeId]?.let { existing ->
+        inProgressPoster[cacheKey]?.let { existing ->
             return@withContext existing.await()
         }
 
         val deferred = CompletableDeferred<String?>()
-        val raced = inProgressPoster.putIfAbsent(animeId, deferred)
+        val raced = inProgressPoster.putIfAbsent(cacheKey, deferred)
         if (raced != null) {
             return@withContext raced.await()
         }
 
         try {
-            val result = resolvePosterInternal(anime)
+            val result = resolvePosterInternal(anime, cacheKey)
             deferred.complete(result)
             result
         } catch (e: CancellationException) {
-            deferred.cancel(e)
+            // Complete as null instead of cancelling unrelated waiters awaiting the same deferred.
+            deferred.complete(null)
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error resolving poster for ${anime.title}: ${e.message}", e)
             deferred.complete(null)
             null
         } finally {
-            inProgressPoster.remove(animeId, deferred)
+            inProgressPoster.remove(cacheKey, deferred)
         }
     }
 
-    private suspend fun resolvePosterInternal(anime: Anime): String? {
-        val animeId = anime.id
+    private suspend fun resolvePosterInternal(anime: Anime, cacheKey: String): String? {
         val title = anime.title
+        val safeBanner = normalizeImageUrl(anime.banner)?.takeIf { isValidImageUrl(it) }
 
-        val cachedImage = database.imageCacheDao().getImageCacheById(animeId)
+        val cachedImage = database.imageCacheDao().getImageCacheById(cacheKey)
         if (cachedImage != null && !isCacheExpired(cachedImage.resolvedAt)) {
-            cachedImage.resolvedPosterUrl?.let { poster ->
-                ongoingResolutions[animeId] = poster
-                return poster
+            val cachedPoster = normalizeImageUrl(cachedImage.resolvedPosterUrl)
+            if (isValidImageUrl(cachedPoster)) {
+                ongoingResolutions[cacheKey] = cachedPoster!!
+                return cachedPoster
             }
         }
 
         val normalizedPoster = normalizeImageUrl(anime.poster)
         if (isValidImageUrl(normalizedPoster)) {
-            cacheImage(animeId, normalizedPoster, anime.banner, "allanime")
-            ongoingResolutions[animeId] = normalizedPoster!!
+            cacheImage(cacheKey, normalizedPoster, safeBanner, "allanime")
+            ongoingResolutions[cacheKey] = normalizedPoster!!
             return normalizedPoster
         }
 
         val anilistPoster = fetchAniListPoster(anime)
         if (isValidImageUrl(anilistPoster)) {
-            cacheImage(animeId, anilistPoster, anime.banner, "anilist")
-            ongoingResolutions[animeId] = anilistPoster!!
+            cacheImage(cacheKey, anilistPoster, safeBanner, "anilist")
+            ongoingResolutions[cacheKey] = anilistPoster!!
             return anilistPoster
         }
 
         val jikanPoster = fetchJikanPoster(anime)
         if (isValidImageUrl(jikanPoster)) {
-            cacheImage(animeId, jikanPoster, anime.banner, "jikan")
-            ongoingResolutions[animeId] = jikanPoster!!
+            cacheImage(cacheKey, jikanPoster, safeBanner, "jikan")
+            ongoingResolutions[cacheKey] = jikanPoster!!
             return jikanPoster
         }
 
         val kitsuPoster = fetchKitsuPoster(anime)
         if (isValidImageUrl(kitsuPoster)) {
-            cacheImage(animeId, kitsuPoster, anime.banner, "kitsu")
-            ongoingResolutions[animeId] = kitsuPoster!!
+            cacheImage(cacheKey, kitsuPoster, safeBanner, "kitsu")
+            ongoingResolutions[cacheKey] = kitsuPoster!!
             return kitsuPoster
         }
 
@@ -115,29 +121,31 @@ class ImageResolver(private val context: Context) {
     }
 
     suspend fun resolveBannerUrl(anime: Anime): String? = withContext(Dispatchers.IO) {
-        val animeId = anime.id
-        inProgressBanner[animeId]?.let { existing ->
+        val cacheKey = "anime:${anime.id}"
+        inProgressBanner[cacheKey]?.let { existing ->
             return@withContext existing.await()
         }
 
         val deferred = CompletableDeferred<String?>()
-        val raced = inProgressBanner.putIfAbsent(animeId, deferred)
+        val raced = inProgressBanner.putIfAbsent(cacheKey, deferred)
         if (raced != null) {
             return@withContext raced.await()
         }
 
         try {
-            val cachedImage = database.imageCacheDao().getImageCacheById(animeId)
+            val cachedImage = database.imageCacheDao().getImageCacheById(cacheKey)
             if (cachedImage != null && !isCacheExpired(cachedImage.resolvedAt)) {
-                cachedImage.resolvedBannerUrl?.let { banner ->
-                    deferred.complete(banner)
-                    return@withContext banner
+                val cachedBanner = normalizeImageUrl(cachedImage.resolvedBannerUrl)
+                if (isValidImageUrl(cachedBanner)) {
+                    deferred.complete(cachedBanner)
+                    return@withContext cachedBanner
                 }
             }
 
             val normalizedBanner = normalizeImageUrl(anime.banner)
             if (isValidImageUrl(normalizedBanner)) {
-                cacheImage(animeId, anime.poster, normalizedBanner, "allanime")
+                val safePoster = normalizeImageUrl(anime.poster)?.takeIf { isValidImageUrl(it) }
+                cacheImage(cacheKey, safePoster, normalizedBanner, "allanime")
                 deferred.complete(normalizedBanner)
                 return@withContext normalizedBanner
             }
@@ -145,39 +153,30 @@ class ImageResolver(private val context: Context) {
             deferred.complete(null)
             null
         } catch (e: CancellationException) {
-            deferred.cancel(e)
+            deferred.complete(null)
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error resolving banner for ${anime.title}: ${e.message}", e)
             deferred.complete(null)
             null
         } finally {
-            inProgressBanner.remove(animeId, deferred)
+            inProgressBanner.remove(cacheKey, deferred)
         }
     }
 
-    private fun normalizeImageUrl(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-        val trimmed = url.trim()
-        return when {
-            trimmed.startsWith("https://", ignoreCase = true) -> trimmed
-            trimmed.startsWith("http://", ignoreCase = true) ->
-                trimmed.replaceFirst("http://", "https://", ignoreCase = true)
-            trimmed.startsWith("//") -> "https:$trimmed"
-            else -> null
-        }
-    }
+    private fun normalizeImageUrl(url: String?): String? =
+        com.erumi.nativeapp.core.utils.normalizeHttpsImageUrl(url)
 
     private fun isValidImageUrl(url: String?): Boolean {
         if (url.isNullOrBlank()) return false
         if (!url.startsWith("https://", ignoreCase = true)) return false
 
-        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase()
+        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
         val validExtensions = listOf(".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif")
         val hasValidExtension = validExtensions.any { cleanPath.endsWith(it) }
-        val lowerUrl = url.lowercase()
-        val isKnownCdn = "cdn" in lowerUrl || "imgur" in lowerUrl || "anilist" in lowerUrl ||
-            "myanimelist" in lowerUrl || "kitsu" in lowerUrl
+        val host = runCatching { URI(url).host?.lowercase(Locale.US) }.getOrNull().orEmpty()
+        val isKnownCdn = "cdn" in host || "imgur" in host || "anilist" in host ||
+            "myanimelist" in host || "kitsu" in host
 
         return hasValidExtension || isKnownCdn
     }
@@ -201,11 +200,12 @@ class ImageResolver(private val context: Context) {
     private suspend fun fetchJikanPoster(anime: Anime): String? = withContext(Dispatchers.IO) {
         try {
             val jikanAnime = jikanProvider.searchAnime(anime.title) ?: return@withContext null
+            val titleMatch = FuzzyMatcher.isValidTitleMatch(anime.title, jikanAnime.title.orEmpty())
             val yearMatch = anime.releaseYear == null || jikanAnime.year == null ||
                 kotlin.math.abs(anime.releaseYear - jikanAnime.year) <= 1
             val typeMatch = anime.format == null || jikanAnime.type == null ||
                 anime.format.equals(jikanAnime.type, ignoreCase = true)
-            if (yearMatch && typeMatch) {
+            if (titleMatch && yearMatch && typeMatch) {
                 val poster = normalizeImageUrl(jikanAnime.webpUrl ?: jikanAnime.imageUrl)
                 if (isValidImageUrl(poster)) poster else null
             } else null
@@ -220,12 +220,14 @@ class ImageResolver(private val context: Context) {
     private suspend fun fetchKitsuPoster(anime: Anime): String? = withContext(Dispatchers.IO) {
         try {
             val kitsuAnime = kitsuProvider.searchAnime(anime.title) ?: return@withContext null
+            val kitsuTitle = kitsuAnime.canonicalTitle.orEmpty()
+            val titleMatch = kitsuTitle.isBlank() || FuzzyMatcher.isValidTitleMatch(anime.title, kitsuTitle)
             val kitsuYear = kitsuAnime.startDate?.take(4)?.toIntOrNull()
             val yearMatch = anime.releaseYear == null || kitsuYear == null ||
                 kotlin.math.abs(anime.releaseYear - kitsuYear) <= 1
             val typeMatch = anime.format == null || kitsuAnime.subtype == null ||
                 anime.format.equals(kitsuAnime.subtype, ignoreCase = true)
-            if (yearMatch && typeMatch) {
+            if (titleMatch && yearMatch && typeMatch) {
                 val poster = normalizeImageUrl(kitsuAnime.posterUrl ?: kitsuAnime.coverUrl)
                 if (isValidImageUrl(poster)) poster else null
             } else null
@@ -238,24 +240,26 @@ class ImageResolver(private val context: Context) {
     }
 
     private suspend fun cacheImage(
-        animeId: String,
+        cacheKey: String,
         posterUrl: String?,
         bannerUrl: String?,
         source: String
     ) {
         try {
-            val existing = database.imageCacheDao().getImageCacheById(animeId)
-            val cacheEntity = ImageCacheEntity(
-                animeId = animeId,
-                resolvedPosterUrl = posterUrl ?: existing?.resolvedPosterUrl,
-                resolvedBannerUrl = bannerUrl ?: existing?.resolvedBannerUrl,
-                source = source
-            )
-            database.imageCacheDao().upsertImageCache(cacheEntity)
+            database.withTransaction {
+                val existing = database.imageCacheDao().getImageCacheById(cacheKey)
+                val cacheEntity = ImageCacheEntity(
+                    animeId = cacheKey,
+                    resolvedPosterUrl = posterUrl ?: existing?.resolvedPosterUrl,
+                    resolvedBannerUrl = bannerUrl ?: existing?.resolvedBannerUrl,
+                    source = source
+                )
+                database.imageCacheDao().upsertImageCache(cacheEntity)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Error caching image for animeId $animeId: ${e.message}")
+            Log.e(TAG, "Error caching image for cacheKey $cacheKey: ${e.message}")
         }
     }
 
@@ -275,11 +279,13 @@ class ImageResolver(private val context: Context) {
     }
 
     suspend fun clearCacheForAnime(animeId: String) = withContext(Dispatchers.IO) {
+        val cacheKey = "anime:$animeId"
         try {
+            database.imageCacheDao().deleteCache(cacheKey)
             database.imageCacheDao().deleteCache(animeId)
-            ongoingResolutions.remove(animeId)
-            inProgressPoster.remove(animeId)
-            inProgressBanner.remove(animeId)
+            ongoingResolutions.remove(cacheKey)
+            inProgressPoster.remove(cacheKey)
+            inProgressBanner.remove(cacheKey)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -288,33 +294,34 @@ class ImageResolver(private val context: Context) {
     }
 
     suspend fun resolvePosterUrl(manga: Manga): String? = withContext(Dispatchers.IO) {
-        val mangaId = manga.id
-        ongoingResolutions[mangaId]?.let { return@withContext it }
+        val cacheKey = "manga:${manga.id}"
+        ongoingResolutions[cacheKey]?.let { return@withContext it }
 
-        inProgressPoster[mangaId]?.let { existing ->
+        inProgressPoster[cacheKey]?.let { existing ->
             return@withContext existing.await()
         }
 
         val deferred = CompletableDeferred<String?>()
-        val raced = inProgressPoster.putIfAbsent(mangaId, deferred)
+        val raced = inProgressPoster.putIfAbsent(cacheKey, deferred)
         if (raced != null) {
             return@withContext raced.await()
         }
 
         try {
-            val cachedImage = database.imageCacheDao().getImageCacheById(mangaId)
+            val cachedImage = database.imageCacheDao().getImageCacheById(cacheKey)
             if (cachedImage != null && !isCacheExpired(cachedImage.resolvedAt)) {
-                cachedImage.resolvedPosterUrl?.let { poster ->
-                    ongoingResolutions[mangaId] = poster
-                    deferred.complete(poster)
-                    return@withContext poster
+                val cachedPoster = normalizeImageUrl(cachedImage.resolvedPosterUrl)
+                if (isValidImageUrl(cachedPoster)) {
+                    ongoingResolutions[cacheKey] = cachedPoster!!
+                    deferred.complete(cachedPoster)
+                    return@withContext cachedPoster
                 }
             }
 
             val normalizedCover = normalizeImageUrl(manga.coverUrl)
             if (isValidImageUrl(normalizedCover)) {
-                cacheImage(mangaId, normalizedCover, null, "manga_source")
-                ongoingResolutions[mangaId] = normalizedCover!!
+                cacheImage(cacheKey, normalizedCover, null, "manga_source")
+                ongoingResolutions[cacheKey] = normalizedCover!!
                 deferred.complete(normalizedCover)
                 return@withContext normalizedCover
             }
@@ -322,14 +329,14 @@ class ImageResolver(private val context: Context) {
             deferred.complete(null)
             null
         } catch (e: CancellationException) {
-            deferred.cancel(e)
+            deferred.complete(null)
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Error resolving manga cover for ${manga.title}: ${e.message}", e)
             deferred.complete(null)
             null
         } finally {
-            inProgressPoster.remove(mangaId, deferred)
+            inProgressPoster.remove(cacheKey, deferred)
         }
     }
 
