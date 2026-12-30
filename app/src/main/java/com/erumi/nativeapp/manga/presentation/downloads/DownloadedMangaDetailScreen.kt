@@ -95,6 +95,9 @@ fun DownloadedMangaDetailScreen(
     viewModel: MangaDownloadsViewModel = viewModel()
 ) {
     val groups by viewModel.groups.collectAsState()
+    val readChapterKeys by viewModel.readChapterKeys.collectAsState()
+    val progressByManga by viewModel.readingProgressByManga.collectAsState()
+    val (readChapterIds, readChapterUrls) = readChapterKeys
     val group = remember(groups, mangaKey) {
         val trimmed = mangaKey.trim()
         groups.firstOrNull {
@@ -111,12 +114,15 @@ fun DownloadedMangaDetailScreen(
     var chapterToDelete by remember { mutableStateOf<MangaDownloadItem?>(null) }
     var showDeleteAllDialog by remember { mutableStateOf(false) }
     var onlineTarget by remember { mutableStateOf(mangaKey) }
-    var readingProgress by remember { mutableStateOf<MangaReadingProgress?>(null) }
+    val readingProgress = remember(group, progressByManga) {
+        val grp = group ?: return@remember null
+        progressByManga[grp.mangaId]
+            ?: grp.chapters.firstNotNullOfOrNull { progressByManga[it.mangaId] }
+    }
 
     LaunchedEffect(group?.groupKey) {
         if (group != null) {
             onlineTarget = viewModel.resolveOnlineTarget(group)
-            readingProgress = viewModel.getReadingProgress(group.mangaId)
         }
     }
 
@@ -350,6 +356,13 @@ fun DownloadedMangaDetailScreen(
                     items = group.chapters,
                     key = { it.id }
                 ) { ch ->
+                    val normChUrl = ch.chapterUrl.trim().substringBefore('#').trimEnd('/')
+                    val isRead = ch.chapterId in readChapterIds ||
+                        normChUrl in readChapterUrls ||
+                        (readingProgress != null && (
+                            readingProgress.chapterId == ch.chapterId ||
+                                readingProgress.chapterUrl.trim().substringBefore('#').trimEnd('/') == normChUrl
+                            ))
                     val parsedNum = parseChapterNumberFromName(ch.chapterName)
                     val badgeLabel = if (parsedNum != null) {
                         val formatted = if (parsedNum % 1f == 0f) {
@@ -366,8 +379,12 @@ fun DownloadedMangaDetailScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .background(ErumiCardBg)
-                            .border(1.dp, ErumiBorder, RoundedCornerShape(12.dp))
+                            .background(if (isRead) ErumiCardBg.copy(alpha = 0.65f) else ErumiCardBg)
+                            .border(
+                                1.dp,
+                                if (isRead) ErumiBorder.copy(alpha = 0.6f) else ErumiBorder,
+                                RoundedCornerShape(12.dp)
+                            )
                             .clickable(enabled = ch.status == MangaDownloadStatus.COMPLETED) {
                                 openChapter(ch)
                             }
@@ -384,16 +401,16 @@ fun DownloadedMangaDetailScreen(
                                 modifier = Modifier
                                     .size(width = 46.dp, height = 46.dp)
                                     .clip(RoundedCornerShape(8.dp))
-                                    .background(ErumiElevatedSurface),
+                                    .background(if (isRead) ErumiElevatedSurface.copy(alpha = 0.6f) else ErumiElevatedSurface),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
                                     text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall.copy(
-                                        fontWeight = FontWeight.ExtraBold,
+                                        fontWeight = if (isRead) FontWeight.SemiBold else FontWeight.ExtraBold,
                                         lineHeight = 13.sp
                                     ),
-                                    color = ErumiPrimary,
+                                    color = if (isRead) ErumiMuted else ErumiPrimary,
                                     textAlign = TextAlign.Center
                                 )
                             }
@@ -401,18 +418,32 @@ fun DownloadedMangaDetailScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = ch.chapterName,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = ErumiPrimaryText,
+                                    style = MaterialTheme.typography.titleMedium.copy(
+                                        fontWeight = if (isRead) FontWeight.Normal else FontWeight.Bold
+                                    ),
+                                    color = if (isRead) ErumiMuted else ErumiPrimaryText,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
 
                                 Spacer(modifier = Modifier.height(2.dp))
 
-                                DownloadStatusBadge(
-                                    status = ch.status,
-                                    progress = ch.progress
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    DownloadStatusBadge(
+                                        status = ch.status,
+                                        progress = ch.progress
+                                    )
+                                    if (isRead) {
+                                        Text(
+                                            text = "• Read",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = ErumiMuted
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -430,13 +461,13 @@ fun DownloadedMangaDetailScreen(
                                             modifier = Modifier
                                                 .size(34.dp)
                                                 .clip(CircleShape)
-                                                .background(ErumiPrimary),
+                                                .background(if (isRead) ErumiElevatedSurface else ErumiPrimary),
                                             contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Default.PlayArrow,
-                                                contentDescription = "Read",
-                                                tint = ErumiBackground,
+                                                contentDescription = if (isRead) "Re-read" else "Read",
+                                                tint = if (isRead) ErumiMuted else ErumiBackground,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }

@@ -83,11 +83,17 @@ interface MangaChapterDao {
     @Query("UPDATE manga_chapters SET isRead = 1 WHERE id = :chapterId")
     suspend fun markRead(chapterId: String)
 
+    @Query("UPDATE manga_chapters SET isRead = 1 WHERE url = :url OR RTRIM(url, '/') = RTRIM(:url, '/')")
+    suspend fun markReadByUrl(url: String)
+
     @Query("UPDATE manga_chapters SET isRead = :isRead WHERE id IN (:chapterIds)")
     suspend fun setReadStatus(chapterIds: List<String>, isRead: Boolean)
 
     @Query("SELECT * FROM manga_chapters WHERE isRead = 1")
     suspend fun getAllRead(): List<MangaChapterEntity>
+
+    @Query("SELECT * FROM manga_chapters WHERE isRead = 1")
+    fun observeAllRead(): Flow<List<MangaChapterEntity>>
 
     @Query("DELETE FROM manga_chapters WHERE mangaId = :mangaId AND sourceId != :sourceId")
     suspend fun deleteOtherSourceChapters(mangaId: String, sourceId: String)
