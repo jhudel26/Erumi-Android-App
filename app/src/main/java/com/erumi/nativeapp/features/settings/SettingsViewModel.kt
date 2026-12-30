@@ -10,6 +10,8 @@ import coil.annotation.ExperimentalCoilApi
 import com.erumi.nativeapp.ErumiApplication
 import com.erumi.nativeapp.core.download.DownloadHelper
 import com.erumi.nativeapp.core.download.ErumiDownloadUtil
+import com.erumi.nativeapp.core.sync.SyncOutcome
+import com.erumi.nativeapp.core.sync.SyncSettings
 import com.erumi.nativeapp.domain.model.UserSettings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,13 +22,18 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
+    val syncSettings: SyncSettings = SyncSettings(),
+    val isSyncing: Boolean = false,
+    val isTestingSync: Boolean = false,
     val cacheClearedMessage: String? = null,
     val isIgnoringBatteryOptimizations: Boolean = true
 )
 
 class SettingsViewModel(application: Application) : AndroidViewModel(application) {
 
-    private val preferencesDataStore = ErumiApplication.container(application).userPreferencesDataStore
+    private val container = ErumiApplication.container(application)
+    private val preferencesDataStore = container.userPreferencesDataStore
+    private val syncManager = container.desktopSyncManager
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     private var lastWifiOnly: Boolean? = null
@@ -39,6 +46,11 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                     lastWifiOnly = s.wifiOnlyDownloads
                     ErumiDownloadUtil.updateRequirements(getApplication(), s.wifiOnlyDownloads)
                 }
+            }
+        }
+        viewModelScope.launch {
+            syncManager.preferences.settingsFlow.collect { s ->
+                _uiState.update { it.copy(syncSettings = s) }
             }
         }
         checkBatteryOptimization()
@@ -105,5 +117,47 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
 
     fun dismissCacheMessage() {
         _uiState.update { it.copy(cacheClearedMessage = null) }
+    }
+
+    fun saveSyncConfig(serverUrl: String, pairingCode: String) {
+        viewModelScope.launch {
+            syncManager.preferences.saveServerConfig(serverUrl, pairingCode)
+            _uiState.update { it.copy(cacheClearedMessage = "Desktop Sync settings saved.") }
+        }
+    }
+
+    fun testSyncConnection(serverUrl: String? = null) {
+        if (_uiState.value.isTestingSync) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isTestingSync = true) }
+            val url = serverUrl ?: _uiState.value.syncSettings.serverUrl
+            when (val res = syncManager.testConnection(url)) {
+                is SyncOutcome.Success -> {
+                    val info = res.data
+                    val msg = "Connected to ${info.app ?: "ErumiDesktop"} ${info.version.orEmpty()}".trim()
+                    _uiState.update { it.copy(isTestingSync = false, cacheClearedMessage = msg) }
+                }
+                is SyncOutcome.Error -> {
+                    _uiState.update { it.copy(isTestingSync = false, cacheClearedMessage = res.message) }
+                }
+            }
+        }
+    }
+
+    fun syncWithDesktop(serverUrlOverride: String? = null, pairingCodeOverride: String? = null) {
+        if (_uiState.value.isSyncing) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isSyncing = true) }
+            when (val res = syncManager.syncNow(serverUrlOverride, pairingCodeOverride)) {
+                is SyncOutcome.Success -> {
+                    val st = res.data
+                    val msg = "Synced: ${st.animeLibraryCount} anime, ${st.mangaLibraryCount} manhua, ${st.animeHistoryCount + st.mangaHistoryCount} history"
+                    _uiState.update { it.copy(isSyncing = false, cacheClearedMessage = msg) }
+                }
+                is SyncOutcome.Error -> {
+                    _uiState.update { it.copy(isSyncing = false, cacheClearedMessage = res.message) }
+                }
+            }
+        }
     }
 }

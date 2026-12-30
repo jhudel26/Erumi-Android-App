@@ -137,9 +137,13 @@ data class DetailsUiState(
     val isRefreshing: Boolean = false,
     val error: String? = null,
     val chapterError: String? = null,
-    val downloadItems: Map<String, MangaDownloadItem> = emptyMap()
+    val downloadItems: Map<String, MangaDownloadItem> = emptyMap(),
+    val downloadItemsByUrl: Map<String, MangaDownloadItem> = emptyMap()
 ) {
     val inLibrary: Boolean get() = libraryStatus != null
+
+    fun findDownloadItem(chapter: MangaChapter): MangaDownloadItem? =
+        downloadItems[chapter.id] ?: downloadItemsByUrl[chapter.url.trimEnd('/')]
 }
 
 class MangaDetailsViewModel(
@@ -162,7 +166,8 @@ class MangaDetailsViewModel(
         viewModelScope.launch {
             downloads.observeDownloads().collect { downloadList ->
                 val map = downloadList.associateBy { it.chapterId }
-                _uiState.update { it.copy(downloadItems = map) }
+                val byUrl = downloadList.associateBy { it.chapterUrl.trimEnd('/') }
+                _uiState.update { it.copy(downloadItems = map, downloadItemsByUrl = byUrl) }
             }
         }
     }
@@ -182,7 +187,7 @@ class MangaDetailsViewModel(
                 is MangaResult.Success -> {
                     val details = detailsResult.data
                     val chaptersResult = try {
-                        repo.getChapters(mangaUrl, details.manga.id)
+                        repo.getChapters(mangaUrl, details.manga.id, forceRefresh = pullToRefresh)
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -260,16 +265,17 @@ class MangaDetailsViewModel(
     }
 
     fun cancelDownload(chapterId: String) {
-        val item = _uiState.value.downloadItems[chapterId] ?: return
+        val item = _uiState.value.downloadItems[chapterId]
+            ?: _uiState.value.chapters.firstOrNull { it.id == chapterId }?.let { _uiState.value.findDownloadItem(it) }
+            ?: return
         viewModelScope.launch {
             downloads.cancel(item.id)
         }
     }
 
     fun countPendingDownloads(): Int {
-        val statuses = _uiState.value.downloadItems
         return _uiState.value.chapters.count { ch ->
-            val st = statuses[ch.id]?.status
+            val st = _uiState.value.findDownloadItem(ch)?.status
             !ch.isDownloaded &&
                 st != DownloadStatus.COMPLETED &&
                 st != DownloadStatus.DOWNLOADING &&
@@ -283,10 +289,9 @@ class MangaDetailsViewModel(
 
     fun downloadChapters(chaptersToDownload: List<MangaChapter>) {
         val details = _uiState.value.details ?: return
-        val items = _uiState.value.downloadItems
         viewModelScope.launch {
             chaptersToDownload.forEach { chapter ->
-                val st = items[chapter.id]?.status
+                val st = _uiState.value.findDownloadItem(chapter)?.status
                 if (!chapter.isDownloaded &&
                     st != DownloadStatus.COMPLETED &&
                     st != DownloadStatus.DOWNLOADING &&
@@ -752,7 +757,7 @@ fun MangaDetailsScreen(
                 }
 
                 items(filtered, key = { it.id }) { chapter ->
-                    val downloadItem = state.downloadItems[chapter.id]
+                    val downloadItem = state.findDownloadItem(chapter)
                     val dlStatus = downloadItem?.status
                     val isDownloading = dlStatus == DownloadStatus.DOWNLOADING || dlStatus == DownloadStatus.QUEUED
                     val isCompleted = dlStatus == DownloadStatus.COMPLETED || chapter.isDownloaded

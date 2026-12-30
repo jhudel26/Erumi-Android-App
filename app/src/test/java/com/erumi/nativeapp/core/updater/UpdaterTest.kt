@@ -113,6 +113,36 @@ class UpdaterTest {
             publicKeyBase64 = pubBase64
         )
         assertTrue(tamperedResult is ManifestValidationResult.Invalid)
+
+        // PEM-formatted public key with headers/newlines should also verify
+        val pemKey = buildString {
+            appendLine("-----BEGIN PUBLIC KEY-----")
+            appendLine(pubBase64.chunked(64).joinToString("\n"))
+            appendLine("-----END PUBLIC KEY-----")
+        }
+        val pemResult = UpdateManifestValidator.validate(
+            manifest = signedManifest,
+            allowedHosts = setOf("updates.erumi.app"),
+            publicKeyBase64 = pemKey
+        )
+        assertTrue(pemResult is ManifestValidationResult.Valid)
+    }
+
+    @Test
+    fun `rejects apkUrl with userInfo or negative fileSizeBytes`() {
+        val userInfoResult = UpdateManifestValidator.validate(
+            manifest = sampleManifest(apkUrl = "https://evil@updates.erumi.app/app.apk"),
+            allowedHosts = setOf("updates.erumi.app"),
+            publicKeyBase64 = ""
+        )
+        assertTrue(userInfoResult is ManifestValidationResult.Invalid)
+
+        val negativeSizeResult = UpdateManifestValidator.validate(
+            manifest = sampleManifest().copy(fileSizeBytes = -1L),
+            allowedHosts = setOf("updates.erumi.app"),
+            publicKeyBase64 = ""
+        )
+        assertTrue(negativeSizeResult is ManifestValidationResult.Invalid)
     }
 
     @Test

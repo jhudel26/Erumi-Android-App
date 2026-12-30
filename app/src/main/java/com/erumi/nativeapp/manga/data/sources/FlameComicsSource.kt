@@ -39,10 +39,10 @@ class FlameComicsSource(
     override fun supportedGenres(): List<String> = GENRES
 
     override suspend fun getPopular(page: Int): MangaResult<MangaPagedResult> =
-        fetchSeriesList("$BASE_URL/browse")
+        browse(page = page.coerceAtLeast(1), sort = MangaSortOption.POPULARITY, genre = null, status = null)
 
     override suspend fun getLatest(page: Int): MangaResult<MangaPagedResult> =
-        fetchSeriesList("$BASE_URL/browse")
+        browse(page = page.coerceAtLeast(1), sort = MangaSortOption.LATEST_UPDATES, genre = null, status = null)
 
     override suspend fun search(query: String, page: Int): MangaResult<MangaPagedResult> {
         val trimmed = query.trim()
@@ -168,11 +168,14 @@ class FlameComicsSource(
                 error("Could not find chapters array in pageProps for $absolute")
             }
 
-            val seriesId = seriesObj?.get("series_id")?.asString ?: mangaUrl.substringAfter("/series/").substringBefore('/')
+            val seriesId = seriesObj?.get("series_id").asStringOrNull() ?: mangaUrl.substringAfter("/series/").substringBefore('/')
             parseChapters(chaptersArray, seriesId)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Flame Comics chapters", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Flame Comics chapters", it)
+            }
         )
     }
 
@@ -183,28 +186,30 @@ class FlameComicsSource(
             val nextData = extractNextData(html)
 
             // Try primary path: props.pageProps.chapter
-            var chapterObj = nextData?.getAsJsonObject("props")
-                ?.getAsJsonObject("pageProps")
-                ?.getAsJsonObject("chapter")
+            var chapterObj = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("chapter")?.takeIf { it.isJsonObject }?.asJsonObject
 
             // Fallback paths
             if (chapterObj == null) {
-                chapterObj = nextData?.getAsJsonObject("props")
-                    ?.getAsJsonObject("pageProps")
-                    ?.getAsJsonObject("data")?.getAsJsonObject("chapter")
+                chapterObj = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("chapter")?.takeIf { it.isJsonObject }?.asJsonObject
             }
             if (chapterObj == null) {
-                chapterObj = nextData?.getAsJsonObject("props")
-                    ?.getAsJsonObject("pageProps")
-                    ?.getAsJsonObject("chapterData")
+                chapterObj = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("chapterData")?.takeIf { it.isJsonObject }?.asJsonObject
             }
 
             // Try to find chapter object by searching for keys containing "chapter"
             if (chapterObj == null) {
-                val pageProps = nextData?.getAsJsonObject("props")?.getAsJsonObject("pageProps")
+                val pageProps = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
                 pageProps?.keySet()?.forEach { key ->
-                    if (key.lowercase().contains("chapter")) {
-                        val obj = pageProps.getAsJsonObject(key)
+                    if (key.lowercase(Locale.US).contains("chapter")) {
+                        val obj = pageProps.get(key)?.takeIf { it.isJsonObject }?.asJsonObject
                         if (obj != null) {
                             chapterObj = obj
                         }
@@ -212,9 +217,9 @@ class FlameComicsSource(
                 }
             }
 
-            val seriesId = chapterObj?.get("series_id")?.asString
+            val seriesId = chapterObj?.get("series_id").asStringOrNull()
                 ?: absolute.substringAfter("/series/").substringBefore('/')
-            val token = chapterObj?.get("token")?.asString
+            val token = chapterObj?.get("token").asStringOrNull()
                 ?: absolute.substringAfterLast('/')
 
             val pages = mutableListOf<MangaPage>()
@@ -294,7 +299,10 @@ class FlameComicsSource(
             pages
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Flame Comics pages", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Flame Comics pages", it)
+            }
         )
     }
 
@@ -302,9 +310,9 @@ class FlameComicsSource(
         runCatching {
             val html = fetchHtml(url)
             val nextData = extractNextData(html)
-            val seriesArray = nextData?.getAsJsonObject("props")
-                ?.getAsJsonObject("pageProps")
-                ?.getAsJsonArray("series")
+            val seriesArray = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+                ?.get("series")?.takeIf { it.isJsonArray }?.asJsonArray
 
             val items = mutableListOf<Manga>()
             if (seriesArray != null) {
@@ -337,7 +345,10 @@ class FlameComicsSource(
             MangaPagedResult(items = items, hasNextPage = false)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Flame Comics series", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Flame Comics series", it)
+            }
         )
     }
 

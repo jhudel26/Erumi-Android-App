@@ -35,6 +35,8 @@ class MangaSourceAndRefererTest {
         assertEquals("https://manhuascan.us/", MangaHttpClient.refererForImageUrl("https://cdn.manhuascan.us/ch/1.jpg"))
         assertEquals("https://manhuaplus.org/", MangaHttpClient.refererForImageUrl("https://manhuaplus.org/wp-content/1.jpg"))
         assertNull(MangaHttpClient.refererForImageUrl("https://example.com/image.jpg"))
+        // Keyword in path/slug must NOT bleed referer for unrelated hosts
+        assertNull(MangaHttpClient.refererForImageUrl("https://cdn.other.com/asura-king/01.jpg"))
     }
 
     @Test
@@ -109,5 +111,83 @@ class MangaSourceAndRefererTest {
         assertEquals(158, chapters.size)
         assertEquals(158f, chapters.first().number)
         assertEquals(1f, chapters.last().number)
+    }
+
+    @Test
+    fun `AsuraScansSource parses escaped Astro ChapterReader props and chapters-merged URLs`() = runBlocking {
+        val chapterUrl = "https://asurascans.com/comics/the-kings-avatar-c987e2a8/chapter/0"
+        val html = """
+            <html><body>
+                <img src="https://cdn.asurascans.com/asura-images/covers/the-kings-avatar.be9bd6-400.webp" alt="cover"/>
+                <astro-island component-url="/_astro/ChapterReader.Cwvn0HUs.js" props="{&quot;seriesCover&quot;:[0,&quot;https://cdn.asurascans.com/asura-images/covers/the-kings-avatar.webp&quot;],&quot;pages&quot;:[1,[[0,{&quot;url&quot;:[0,&quot;https://cdn.asurascans.com/asura-images/chapters-merged/the-kings-avatar/157734/001.webp?v=1791412460&quot;],&quot;width&quot;:[0,1920],&quot;height&quot;:[0,1286]}],[0,{&quot;url&quot;:[0,&quot;https://cdn.asurascans.com/asura-images/chapters-merged/the-kings-avatar/157734/002.webp?v=1791412460&quot;],&quot;width&quot;:[0,1200],&quot;height&quot;:[0,2503]}]]]}">
+                    <img src="https://cdn.asurascans.com/asura-images/chapters-merged/the-kings-avatar/157734/001.webp?v=1791412460" data-page-index="0"/>
+                    <img src="https://cdn.asurascans.com/asura-images/chapters-merged/the-kings-avatar/157734/002.webp?v=1791412460" data-page-index="1"/>
+                </astro-island>
+            </body></html>
+        """.trimIndent()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(html.toResponseBody("text/html".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val source = AsuraScansSource(client = mockClient)
+        val result = source.getChapterPages(chapterUrl)
+        assertTrue(result is MangaResult.Success)
+        val pages = (result as MangaResult.Success).data
+        assertEquals(2, pages.size)
+        assertEquals(
+            "https://cdn.asurascans.com/asura-images/chapters-merged/the-kings-avatar/157734/001.webp?v=1791412460",
+            pages[0].imageUrl
+        )
+        assertEquals(
+            "https://cdn.asurascans.com/asura-images/chapters-merged/the-kings-avatar/157734/002.webp?v=1791412460",
+            pages[1].imageUrl
+        )
+    }
+
+    @Test
+    fun `AsuraScansSource fallback parses data-page-index images with query params`() = runBlocking {
+        val chapterUrl = "https://asurascans.com/comics/test-cover-story/chapter/0"
+        val html = """
+            <html><body>
+                <img src="https://cdn.asurascans.com/asura-images/covers/test-cover-story.webp" alt="cover"/>
+                <img src="https://cdn.asurascans.com/asura-images/chapters-merged/test-cover-story/1/002.webp?v=123" data-page-index="1"/>
+                <img src="https://cdn.asurascans.com/asura-images/chapters-merged/test-cover-story/1/001.webp?v=123" data-page-index="0"/>
+            </body></html>
+        """.trimIndent()
+
+        val mockClient = OkHttpClient.Builder()
+            .addInterceptor(Interceptor { chain ->
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(html.toResponseBody("text/html".toMediaType()))
+                    .build()
+            })
+            .build()
+
+        val source = AsuraScansSource(client = mockClient)
+        val result = source.getChapterPages(chapterUrl)
+        assertTrue(result is MangaResult.Success)
+        val pages = (result as MangaResult.Success).data
+        assertEquals(2, pages.size)
+        assertEquals(
+            "https://cdn.asurascans.com/asura-images/chapters-merged/test-cover-story/1/001.webp?v=123",
+            pages[0].imageUrl
+        )
+        assertEquals(
+            "https://cdn.asurascans.com/asura-images/chapters-merged/test-cover-story/1/002.webp?v=123",
+            pages[1].imageUrl
+        )
     }
 }

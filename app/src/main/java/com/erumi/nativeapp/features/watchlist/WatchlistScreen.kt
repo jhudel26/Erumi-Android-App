@@ -105,7 +105,7 @@ fun WatchlistScreen(
 
     LaunchedEffect(isSearchActive) {
         if (isSearchActive) {
-            searchFocusRequester.requestFocus()
+            runCatching { searchFocusRequester.requestFocus() }
         }
     }
 

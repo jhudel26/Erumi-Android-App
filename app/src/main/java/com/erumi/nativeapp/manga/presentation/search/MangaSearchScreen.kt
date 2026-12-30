@@ -181,8 +181,7 @@ class MangaSearchViewModel(application: Application) : AndroidViewModel(applicat
                     it.copy(
                         isLoading = false,
                         isLoadingMore = false,
-                        error = if (reset || it.results.isEmpty()) result.message else null,
-                        results = if (reset) emptyList() else it.results
+                        error = if (it.results.isEmpty() || reset) result.message else null
                     )
                 }
             }

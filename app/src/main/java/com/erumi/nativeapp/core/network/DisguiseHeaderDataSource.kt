@@ -20,7 +20,11 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
     private val pngSignature = byteArrayOf(0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte())
     private val iendSignature = "IEND".toByteArray(Charsets.US_ASCII)
 
-    private val headerBuffer = ByteArrayOutputStream()
+    private class ExposedByteArrayOutputStream : ByteArrayOutputStream() {
+        val rawBuffer: ByteArray get() = buf
+    }
+
+    private val headerBuffer = ExposedByteArrayOutputStream()
     private val tempBuf = ByteArray(8192)
     private var leftoverBuffer: ByteArray? = null
     private var leftoverOffset = 0
@@ -82,52 +86,53 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
             if (bytesRead == 0) continue
 
             headerBuffer.write(tempBuf, 0, bytesRead)
-            val current = headerBuffer.toByteArray()
+            val currentBuf = headerBuffer.rawBuffer
+            val currentLen = headerBuffer.size()
 
             if (!isPngDisguised) {
-                if (current.size >= 4) {
-                    if (current[0] == pngSignature[0] &&
-                        current[1] == pngSignature[1] &&
-                        current[2] == pngSignature[2] &&
-                        current[3] == pngSignature[3]
+                if (currentLen >= 4) {
+                    if (currentBuf[0] == pngSignature[0] &&
+                        currentBuf[1] == pngSignature[1] &&
+                        currentBuf[2] == pngSignature[2] &&
+                        currentBuf[3] == pngSignature[3]
                     ) {
                         isPngDisguised = true
                     } else {
                         disguiseCheckComplete = true
                         headerBuffer.reset()
-                        return drainToOutput(current, 0, current.size, buffer, offset, length)
+                        return drainToOutput(currentBuf, 0, currentLen, buffer, offset, length)
                     }
                 } else {
                     continue
                 }
             }
 
-            val iendEndOffset = findPngEndOffset(current)
+            val iendEndOffset = findPngEndOffset(currentBuf, currentLen)
             if (iendEndOffset != -1) {
                 disguiseCheckComplete = true
                 headerBuffer.reset()
-                val payloadSize = current.size - iendEndOffset
+                val payloadSize = currentLen - iendEndOffset
                 if (payloadSize > 0) {
-                    return drainToOutput(current, iendEndOffset, payloadSize, buffer, offset, length)
+                    return drainToOutput(currentBuf, iendEndOffset, payloadSize, buffer, offset, length)
                 }
                 continue
             }
 
-            if (headerBuffer.size() > 65536) {
+            if (currentLen > 65536) {
                 disguiseCheckComplete = true
                 headerBuffer.reset()
-                return drainToOutput(current, 0, current.size, buffer, offset, length)
+                return drainToOutput(currentBuf, 0, currentLen, buffer, offset, length)
             }
         }
 
         return upstream.read(buffer, offset, length)
     }
 
-    private fun findPngEndOffset(data: ByteArray): Int {
+    private fun findPngEndOffset(data: ByteArray, size: Int): Int {
         // First try strict PNG chunk framing (after 8-byte PNG signature)
-        if (data.size >= 8) {
+        if (size >= 8) {
             var pos = 8
-            while (pos + 12 <= data.size) {
+            while (pos + 12 <= size) {
                 val chunkLen = ((data[pos].toInt() and 0xFF) shl 24) or
                     ((data[pos + 1].toInt() and 0xFF) shl 16) or
                     ((data[pos + 2].toInt() and 0xFF) shl 8) or
@@ -138,13 +143,13 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
                     data[pos + 6] == iendSignature[2] &&
                     data[pos + 7] == iendSignature[3]
                 val nextPos = pos + 8 + chunkLen + 4
-                if (nextPos > data.size) return -1 // Chunk still incomplete
+                if (nextPos > size) return -1 // Chunk still incomplete
                 if (isIend) return nextPos
                 pos = nextPos
             }
         }
         // Fallback linear scan for truncated/non-standard 8-byte PNG headers
-        val maxScan = data.size - 8
+        val maxScan = size - 8
         for (i in 0..maxScan) {
             if (data[i] == iendSignature[0] &&
                 data[i + 1] == iendSignature[1] &&

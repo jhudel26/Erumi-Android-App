@@ -1,4 +1,6 @@
 # Project ProGuard / R8 Rules
+# Keep shrinking dead code & resources while avoiding R8 symbol obfuscation false positives on sideloaded APKs
+-dontobfuscate
 -keepattributes *Annotation*,Signature,InnerClasses,EnclosingMethod
 
 # Room Database & Entities
@@ -17,6 +19,7 @@
 -keep class com.erumi.nativeapp.domain.model.** { *; }
 -keep class com.erumi.nativeapp.manga.domain.models.** { *; }
 -keep class com.erumi.nativeapp.core.updater.UpdateManifest { *; }
+-keep class com.erumi.nativeapp.core.sync.** { *; }
 -keep class com.erumi.nativeapp.core.image.providers.** { *; }
 
 # Media3 / ExoPlayer & Custom DataSources / Services

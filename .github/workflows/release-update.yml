@@ -25,6 +25,7 @@ jobs:
 
       - name: Build signed release APK
         env:
+          RELEASE_STORE_FILE: release-keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
@@ -40,6 +41,8 @@ jobs:
         env:
           UPDATE_DOMAIN: ${{ secrets.UPDATE_DOMAIN }}
           VERSION_TAG: ${{ github.event.release.tag_name }}
+          UPDATE_PUBLIC_KEY: ${{ secrets.UPDATE_PUBLIC_KEY }}
+          UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
         run: |
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
@@ -48,20 +51,68 @@ jobs:
           VERSION_CODE=$(grep -E "versionCode\s*=" app/build.gradle.kts | head -n1 | grep -oE "[0-9]+")
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           APK_NAME="erumi-v${VERSION_NAME}.apk"
+          APK_URL="https://${UPDATE_DOMAIN}/android/releases/${APK_NAME}"
           cp "$APK_PATH" "$APK_NAME"
-          cat <<EOF > update.json
-          {
-            "versionCode": ${VERSION_CODE},
-            "versionName": "${VERSION_NAME}",
-            "apkUrl": "https://${UPDATE_DOMAIN}/android/releases/${APK_NAME}",
-            "sha256": "${SHA256}",
-            "mandatory": false,
-            "minimumSupportedVersion": 5,
-            "releaseNotes": ["Release ${VERSION_NAME}"],
-            "publishedAt": "${PUBLISHED_AT}",
-            "fileSizeBytes": ${SIZE}
+
+          if [ -n "$UPDATE_PUBLIC_KEY" ] && [ -z "$UPDATE_PRIVATE_KEY" ]; then
+            echo "ERROR: UPDATE_PUBLIC_KEY is set without UPDATE_PRIVATE_KEY; refusing to publish unsigned update.json."
+            exit 1
+          fi
+
+          export VERSION_CODE VERSION_NAME APK_URL SHA256 PUBLISHED_AT SIZE
+          python3 - <<'PYEOF'
+          import base64, json, os, subprocess, tempfile
+
+          version_code = int(os.environ["VERSION_CODE"])
+          version_name = os.environ["VERSION_NAME"].strip()
+          apk_url = os.environ["APK_URL"].strip()
+          sha256 = os.environ["SHA256"].strip().lower()
+          mandatory = False
+          min_supported = 5
+          published_at = os.environ["PUBLISHED_AT"].strip()
+          release_notes = [f"Release {version_name}"]
+          file_size = int(os.environ["SIZE"])
+
+          manifest = {
+              "versionCode": version_code,
+              "versionName": version_name,
+              "apkUrl": apk_url,
+              "sha256": sha256,
+              "mandatory": mandatory,
+              "minimumSupportedVersion": min_supported,
+              "releaseNotes": release_notes,
+              "publishedAt": published_at,
+              "fileSizeBytes": file_size,
           }
-          EOF
+
+          private_key_pem = os.environ.get("UPDATE_PRIVATE_KEY", "").strip()
+          if private_key_pem:
+              canonical = "\n".join([
+                  str(version_code),
+                  version_name,
+                  apk_url,
+                  sha256,
+                  str(mandatory).lower(),
+                  str(min_supported),
+                  published_at,
+                  "|".join(n.strip() for n in release_notes),
+              ])
+              with tempfile.NamedTemporaryFile("w", delete=False) as key_file:
+                  key_file.write(private_key_pem + "\n")
+                  key_path = key_file.name
+              try:
+                  sig_der = subprocess.check_output(
+                      ["openssl", "dgst", "-sha256", "-sign", key_path],
+                      input=canonical.encode("utf-8"),
+                  )
+                  manifest["signature"] = base64.b64encode(sig_der).decode("ascii")
+              finally:
+                  os.unlink(key_path)
+
+          with open("update.json", "w", encoding="utf-8") as out:
+              json.dump(manifest, out, indent=2)
+              out.write("\n")
+          PYEOF
           echo "apk_name=$APK_NAME" >> "$GITHUB_OUTPUT"
 
       - name: Upload APK to Cloudflare R2

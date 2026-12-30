@@ -67,13 +67,13 @@ class ErumiDataSourceFactory(
                     "vivibebe.site" in host || "ibyteimg.com" in host -> "https://vivibebe.site/"
                     "anidb.app" in host -> "https://anidb.app/"
                     "anineko" in host -> "https://anineko.to/"
-                    "allmanga" in host -> "https://allmanga.to/"
-                    "hianime" in host -> "https://hianime.to/"
+                    "allmanga" in host || "mkissa" in host -> Constants.ALLANIME_REFERER
+                    "hianime" in host -> "${Constants.HIANIME_BASE_URL}/"
                     "krussdomi" in host -> "https://krussdomi.com/"
-                    else -> StreamRefererRegistry.getReferer(url) ?: "https://megacloud.tv/"
+                    else -> "https://megacloud.tv/"
                 }
             } catch (_: Exception) {
-                StreamRefererRegistry.getReferer(url) ?: "https://megacloud.tv/"
+                "https://megacloud.tv/"
             }
         }
     }

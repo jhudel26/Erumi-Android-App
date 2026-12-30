@@ -128,7 +128,10 @@ class ManhuaPlusSource(
             parseChapters(doc, absolute)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load chapters", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load chapters", it)
+            }
         )
     }
 
@@ -138,9 +141,9 @@ class ManhuaPlusSource(
             val doc = fetchDocument(absolute)
             val script = doc.selectFirst("script:containsData(const CHAPTER_ID)")?.data()
                 ?: error("Chapter id not found on page")
-            val chapterId = script.substringAfter("const CHAPTER_ID = ").substringBefore(";").trim()
+            val chapterId = Regex("""const\s+CHAPTER_ID\s*=\s*['"]?([0-9a-zA-Z_-]+)['"]?""")
+                .find(script)?.groupValues?.getOrNull(1).orEmpty()
             if (chapterId.isBlank()) error("Chapter id missing")
-            chapterIdCache[absolute] = chapterId
 
             val request = Request.Builder()
                 .url("$BASE_URL/ajax/image/list/chap/$chapterId")
@@ -148,7 +151,6 @@ class ManhuaPlusSource(
                 .header("Accept", "application/json, text/javascript, */*; q=0.01")
                 .header("X-Requested-With", "XMLHttpRequest")
                 .header("Referer", absolute)
-                .header("Host", BASE_HOST)
                 .build()
 
             client.newCall(request).execute().use { response ->
@@ -157,28 +159,39 @@ class ManhuaPlusSource(
                 }
                 val body = response.body?.string().orEmpty()
                 val json = gson.fromJson(body, JsonObject::class.java)
-                val status = json.get("status")?.asBoolean == true
+                    ?: error("Empty JSON response from image list endpoint")
+                val statusEl = json.get("status")
+                val status = statusEl != null && !statusEl.isJsonNull && statusEl.isJsonPrimitive && statusEl.asBoolean
                 if (!status) {
-                    error(json.get("msg")?.asString ?: "Source returned an unsuccessful image list")
+                    val msgEl = json.get("msg")
+                    val msg = if (msgEl != null && !msgEl.isJsonNull && msgEl.isJsonPrimitive) msgEl.asString else null
+                    error(msg ?: "Source returned an unsuccessful image list")
                 }
-                val html = json.get("html")?.asString.orEmpty()
+                val htmlEl = json.get("html")
+                val html = if (htmlEl != null && !htmlEl.isJsonNull && htmlEl.isJsonPrimitive) htmlEl.asString else ""
                 parsePages(html, absolute)
             }
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load chapter pages", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load chapter pages", it)
+            }
         )
     }
 
     private suspend fun fetchMangaList(url: String): MangaResult<MangaPagedResult> = withContext(Dispatchers.IO) {
         runCatching {
             val doc = fetchDocument(url)
-            val items = doc.select(LIST_SELECTOR).mapNotNull { elementToManga(it) }
+            val items = doc.select(LIST_SELECTOR).mapNotNull { elementToManga(it) }.distinctBy { it.id }
             val hasNext = doc.selectFirst(NEXT_PAGE_SELECTOR) != null
             MangaPagedResult(items, hasNext)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load manga list", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load manga list", it)
+            }
         )
     }
 
@@ -328,7 +341,7 @@ class ManhuaPlusSource(
         const val BASE_URL = "https://manhuaplus.org"
         private const val BASE_HOST = "manhuaplus.org"
         private const val LIST_SELECTOR = "div#main div.grid > div"
-        private const val NEXT_PAGE_SELECTOR = ".blog-pager > span.pagecurrent + span, .blog-pager span:has(a)"
+        private const val NEXT_PAGE_SELECTOR = ".blog-pager > span.pagecurrent + span:has(a), .blog-pager a[rel=next]"
         private const val CHAPTER_SELECTOR = "ul > li.chapter, li.chapter"
 
         val GENRES = listOf(

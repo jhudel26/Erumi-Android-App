@@ -2,9 +2,17 @@ package com.erumi.nativeapp.core.network
 
 import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.manga.data.sources.MangaHttpClient
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
+import java.io.InterruptedIOException
 import java.net.URI
 import java.util.concurrent.TimeUnit
+
+internal object SharedHttpPool {
+    val dispatcher: Dispatcher = Dispatcher()
+    val connectionPool: ConnectionPool = ConnectionPool(10, 5, TimeUnit.MINUTES)
+}
 
 object ApiClient {
     internal fun safeOrigin(referer: String): String? = runCatching {
@@ -17,6 +25,8 @@ object ApiClient {
 
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .dispatcher(SharedHttpPool.dispatcher)
+            .connectionPool(SharedHttpPool.connectionPool)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
@@ -39,15 +49,22 @@ object ApiClient {
                 }
 
                 val reqBuilder = original.newBuilder()
-                    .header("User-Agent", Constants.USER_AGENT)
+                    .removeHeader("X-Custom-Referer")
+                if (original.header("User-Agent").isNullOrBlank()) {
+                    reqBuilder.header("User-Agent", Constants.USER_AGENT)
+                }
 
                 if (!resolvedRef.isNullOrBlank()) {
-                    reqBuilder.header("Referer", resolvedRef)
-                    safeOrigin(resolvedRef)?.let { origin ->
-                        reqBuilder.header("Origin", origin)
+                    if (originalRef.isNullOrBlank()) {
+                        reqBuilder.header("Referer", resolvedRef)
+                    }
+                    if (original.header("Origin").isNullOrBlank()) {
+                        safeOrigin(resolvedRef)?.let { origin ->
+                            reqBuilder.header("Origin", origin)
+                        }
                     }
 
-                    if (mangaReferer == null) {
+                    if (mangaReferer == null && original.header("Sec-Fetch-Dest").isNullOrBlank()) {
                         reqBuilder
                             .header("Sec-Fetch-Dest", "empty")
                             .header("Sec-Fetch-Mode", "cors")
@@ -55,10 +72,13 @@ object ApiClient {
                     }
                 }
 
-                var response = chain.proceed(reqBuilder.build())
+                val builtRequest = reqBuilder.build()
+                val isIdempotent = builtRequest.method.equals("GET", ignoreCase = true) ||
+                    builtRequest.method.equals("HEAD", ignoreCase = true)
+                var response = chain.proceed(builtRequest)
                 var retryCount = 0
 
-                while ((response.code == 429 || response.code == 503) && retryCount < 2) {
+                while (isIdempotent && (response.code == 429 || response.code == 503) && retryCount < 2) {
                     retryCount++
                     val retryAfterSec = response.header("Retry-After")?.toLongOrNull()
                     response.close()
@@ -71,9 +91,11 @@ object ApiClient {
                         Thread.sleep(backoffMs)
                     } catch (e: InterruptedException) {
                         Thread.currentThread().interrupt()
-                        break
+                        throw InterruptedIOException("Request interrupted during retry backoff").apply {
+                            initCause(e)
+                        }
                     }
-                    response = chain.proceed(reqBuilder.build())
+                    response = chain.proceed(builtRequest)
                 }
 
                 response

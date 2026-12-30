@@ -94,7 +94,8 @@ fun DownloadsScreen(
     var animeGroupToDelete by remember { mutableStateOf<AnimeDownloadGroup?>(null) }
     var mangaGroupToDelete by remember { mutableStateOf<MangaDownloadGroup?>(null) }
 
-    LaunchedEffect(mangaGroups) {
+    val mangaCompletedCount = remember(mangaGroups) { mangaGroups.sumOf { it.completedCount } }
+    LaunchedEffect(mangaGroups.size, mangaCompletedCount) {
         mangaStorageBytes = mangaViewModel.storageBytes()
     }
 
@@ -104,10 +105,10 @@ fun DownloadsScreen(
     val totalStorageBytes = animeStorageBytes + mangaStorageBytes
 
     val totalAnimeEpisodes = remember(animeState.animeGroups) {
-        animeState.animeGroups.sumOf { it.episodes.size }
+        animeState.animeGroups.sumOf { it.completedCount }
     }
     val totalMangaChapters = remember(mangaGroups) {
-        mangaGroups.sumOf { it.chapters.size }
+        mangaGroups.sumOf { it.completedCount }
     }
 
     val anyAnimeActive = remember(animeState.animeGroups) {
@@ -325,11 +326,11 @@ fun DownloadsScreen(
                     }
                     items(
                         items = animeState.animeGroups,
-                        key = { "anime_grp_${it.animeId}" }
+                        key = { "anime_grp_${it.animeId}_${it.animeTitle.lowercase()}" }
                     ) { group ->
                         AnimeDownloadGroupCard(
                             group = group,
-                            onClick = { onAnimeClick(group.animeId) },
+                            onClick = { onAnimeClick(group.animeTitle) },
                             onPause = { viewModel.pauseGroup(group) },
                             onResume = { viewModel.resumeGroup(group) },
                             onDelete = { animeGroupToDelete = group }
@@ -350,14 +351,14 @@ fun DownloadsScreen(
                     }
                     items(
                         items = mangaGroups,
-                        key = { "manga_grp_${it.mangaId}" }
+                        key = { "manga_grp_${it.groupKey}" }
                     ) { group ->
-                        val expanded = expandedMangaIds[group.mangaId] == true
+                        val expanded = expandedMangaIds[group.groupKey] == true
                         MangaDownloadGroupCard(
                             group = group,
                             expanded = expanded,
-                            onToggleExpand = { expandedMangaIds[group.mangaId] = !expanded },
-                            onClick = { onMangaClick(group.mangaId) },
+                            onToggleExpand = { expandedMangaIds[group.groupKey] = !expanded },
+                            onClick = { onMangaClick(group.groupKey) },
                             onDeleteClick = { mangaGroupToDelete = group },
                             onCancelChapter = { mangaViewModel.cancelChapter(it) },
                             onRetryChapter = { mangaViewModel.retryChapter(it) },
@@ -540,12 +541,5 @@ private fun DownloadQueuePill(
     }
 }
 
-private fun formatStorageBytes(bytes: Long): String {
-    if (bytes <= 0L) return "0 MB"
-    val kb = bytes / 1024.0
-    if (kb < 1024.0) return String.format(Locale.US, "%.0f KB", kb)
-    val mb = kb / 1024.0
-    if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
-    val gb = mb / 1024.0
-    return String.format(Locale.US, "%.2f GB", gb)
-}
+private fun formatStorageBytes(bytes: Long): String =
+    com.erumi.nativeapp.core.utils.formatStorageBytes(bytes)

@@ -19,6 +19,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import android.net.Uri
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.core.view.WindowCompat
@@ -28,7 +30,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
 import com.erumi.nativeapp.core.common.Constants
-import android.net.Uri
+import com.erumi.nativeapp.core.updater.UpdateConfig
 import com.erumi.nativeapp.core.updater.UpdateDialogHost
 import com.erumi.nativeapp.core.updater.UpdateManager
 import com.erumi.nativeapp.manga.data.local.ExperiencePreferences
@@ -47,12 +49,6 @@ class MainActivity : ComponentActivity() {
         // SettingsScreen refreshes exemption state on Lifecycle.Event.ON_RESUME
     }
 
-    private val installPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) {
-        UpdateManager.getInstance(this).onInstallPermissionSettingsReturned()
-    }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         val keepSystemSplash = AtomicBoolean(true)
         val splash = installSplashScreen()
@@ -61,8 +57,10 @@ class MainActivity : ComponentActivity() {
 
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            window.attributes.layoutInDisplayCutoutMode =
-                WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
         }
 
         setContent {
@@ -89,7 +87,6 @@ class MainActivity : ComponentActivity() {
                     DisposableEffect(lifecycleOwner) {
                         val observer = LifecycleEventObserver { _, event ->
                             if (event == Lifecycle.Event.ON_RESUME) {
-                                updateManager.onInstallPermissionSettingsReturned()
                                 updateManager.checkForUpdates(force = false)
                             }
                         }
@@ -107,8 +104,6 @@ class MainActivity : ComponentActivity() {
                             prefsLoaded = true
                         }
                         keepSystemSplash.set(false)
-                        // Check for updates on app launch
-                        updateManager.checkForUpdates(force = false)
                     }
 
                     // Handle battery optimization intent
@@ -120,7 +115,7 @@ class MainActivity : ComponentActivity() {
                     }
 
                     // Immersive full screen during branded launch splash only
-                    DisposableEffect(showBrandedSplash) {
+                    LaunchedEffect(showBrandedSplash) {
                         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
                         insetsController.systemBarsBehavior =
                             WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -129,7 +124,6 @@ class MainActivity : ComponentActivity() {
                         } else {
                             insetsController.show(WindowInsetsCompat.Type.systemBars())
                         }
-                        onDispose { }
                     }
 
                     if (showBrandedSplash) {
@@ -151,40 +145,48 @@ class MainActivity : ComponentActivity() {
                                 }
                             }
                         )
-                    }
 
-                    if (!showBrandedSplash) {
                         UpdateDialogHost(
                             state = updateState,
                             currentVersionName = BuildConfig.VERSION_NAME,
                             currentVersionCode = BuildConfig.VERSION_CODE,
-                            onStartDownload = { manifest, isMandatory ->
-                                updateManager.startDownload(manifest, isMandatory)
+                            onOpenDownloadUrl = { manifest, isMandatory ->
+                                val cleanedUrl = manifest.apkUrl.trim()
+                                val targetUri = Uri.parse(cleanedUrl)
+                                val host = targetUri.host?.lowercase(java.util.Locale.US).orEmpty()
+                                val isTrustedHttps = targetUri.scheme.equals("https", ignoreCase = true) &&
+                                    targetUri.userInfo.isNullOrEmpty() &&
+                                    host in UpdateConfig.allowedHosts
+                                if (!isTrustedHttps) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Update URL blocked by security validation",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                    return@UpdateDialogHost
+                                }
+                                val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                }
+                                val opened = runCatching { startActivity(intent) }.isSuccess
+                                if (!opened) {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "No browser app available to open the update link",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                } else if (!isMandatory) {
+                                    updateManager.dismissDialog()
+                                }
                             },
                             onRemindLater = { manifest ->
                                 updateManager.remindMeLater(manifest)
                             },
-                            onCancelDownload = {
-                                updateManager.cancelDownload()
-                            },
-                            onInstallApk = { apkFile, manifest, isMandatory ->
-                                updateManager.installVerifiedApk(apkFile, manifest, isMandatory)
-                            },
-                            onOpenInstallSettings = {
-                                installPermissionLauncher.launch(
-                                    updateManager.createInstallPermissionIntent()
-                                )
-                            },
                             onRetry = {
-                                updateManager.retryLastAction()
+                                updateManager.retryLastCheck()
                             },
                             onDismiss = {
                                 updateManager.dismissDialog()
-                            },
-                            onOpenWebsite = {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://erumi.vercel.app/"))
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                startActivity(intent)
                             }
                         )
                     }

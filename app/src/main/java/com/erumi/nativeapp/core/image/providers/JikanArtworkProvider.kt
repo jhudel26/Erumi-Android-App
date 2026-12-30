@@ -56,34 +56,6 @@ class JikanArtworkProvider(
         }
     }
 
-    suspend fun getAnimeById(malId: Int): JikanAnime? = withContext(Dispatchers.IO) {
-        try {
-            val request = Request.Builder()
-                .url("$BASE_URL/anime/$malId/full")
-                .get()
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Jikan get by ID failed: ${response.code}")
-                    return@withContext null
-                }
-
-                val body = response.body?.string() ?: return@withContext null
-                val json = gson.fromJson(body, JsonObject::class.java) ?: return@withContext null
-                val data = json.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
-                    ?: return@withContext null
-
-                parseJikanAnime(data)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting Jikan by ID: ${e.message}")
-            null
-        }
-    }
-
     private fun parseJikanAnime(data: JsonObject): JikanAnime {
         val titlesArray = data.get("titles")?.takeIf { it.isJsonArray }?.asJsonArray
         val titleEnglish = titlesArray?.firstOrNull {

@@ -69,7 +69,8 @@ data class MangaDetails(
     val author: String? = null,
     val artist: String? = null,
     val chapterCount: Int = 0,
-    val updatedAt: Long? = null
+    val updatedAt: Long? = null,
+    val prefetchedChapters: List<MangaChapter> = emptyList()
 )
 
 data class MangaChapter(
@@ -173,12 +174,17 @@ data class MangaPagedResult(
     val hasNextPage: Boolean
 )
 
+const val MIN_AUTO_SCROLL_SECONDS = 2
+const val DEFAULT_AUTO_SCROLL_SECONDS = 5
+const val MAX_AUTO_SCROLL_SECONDS = 60
+
 data class MangaReaderSettings(
     val readingMode: MangaReadingMode = MangaReadingMode.VERTICAL,
     val readingDirection: MangaReadingDirection = MangaReadingDirection.LTR,
     val imageScale: MangaImageScale = MangaImageScale.FIT_WIDTH,
     val fullscreen: Boolean = true,
-    val autoSaveProgress: Boolean = true
+    val autoSaveProgress: Boolean = true,
+    val autoScrollIntervalSec: Int = DEFAULT_AUTO_SCROLL_SECONDS
 )
 
 data class MangaDownloadSettings(

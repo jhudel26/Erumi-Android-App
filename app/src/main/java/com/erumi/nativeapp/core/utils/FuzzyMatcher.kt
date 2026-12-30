@@ -1,5 +1,7 @@
 package com.erumi.nativeapp.core.utils
 
+import java.text.Normalizer
+
 object FuzzyMatcher {
 
     data class SeasonPartInfo(
@@ -7,6 +9,8 @@ object FuzzyMatcher {
         val part: Int?
     )
 
+    private val COMBINING_MARKS_REGEX = Regex("""\p{M}+""")
+    private val APOSTROPHE_REGEX = Regex("""['\u2018\u2019\u02BC`]""")
     private val NON_ALNUM_REGEX = Regex("""[^a-z0-9\s]""")
     private val MULTI_SPACE_REGEX = Regex("""\s+""")
     private val HIANIME_PAREN_TAG_REGEX = Regex("""(?i)\((TV|Dub|Sub|Dubbed|Subbed|Uncensored|Batch|Raw|1080p|720p|480p)\)""")
@@ -29,7 +33,11 @@ object FuzzyMatcher {
 
     private val STOP_WORDS = setOf(
         "the", "a", "an", "by", "of", "in", "to", "with", "and", "for", "is", "at",
-        "on", "from", "de", "wa", "no", "wo", "i", "my", "into", "ill", "ll"
+        "on", "from", "de", "wa", "no", "wo", "i", "my", "into", "ill", "ll",
+        "was", "were", "are", "be", "been", "got", "get", "as", "that", "this",
+        "these", "those", "it", "its", "you", "your", "but", "so", "or", "not",
+        "out", "up", "down", "all", "when", "where", "who", "how", "than", "then",
+        "im", "ive", "dont", "cant", "didnt"
     )
 
     private val WEAK_TITLE_WORDS = setOf(
@@ -43,15 +51,54 @@ object FuzzyMatcher {
         // These are STRONG genre signals for manga/manhua sources, not weak words
     )
 
+    /** Fold diacritics (macrons/accents) and normalize curly punctuation to plain ASCII equivalents. */
+    fun normalizeForMatching(input: String): String {
+        val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+        return COMBINING_MARKS_REGEX.replace(decomposed, "")
+            .replace('\u2018', '\'')
+            .replace('\u2019', '\'')
+            .replace('\u02BC', '\'')
+            .replace('\u201C', '"')
+            .replace('\u201D', '"')
+            .replace('\u2014', '-')
+            .replace('\u2013', '-')
+            .replace('\u2212', '-')
+    }
+
     fun cleanForSearch(query: String): String {
-        return query.lowercase()
-            .replace(NON_ALNUM_REGEX, "")
+        return normalizeForMatching(query).lowercase()
+            .replace(APOSTROPHE_REGEX, "")
+            .replace(NON_ALNUM_REGEX, " ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
     }
 
+    /**
+     * Extract a shorter core search phrase (before `:` / ` - ` or first few words)
+     * for upstream APIs when full long titles return 0 results. Returned values MUST
+     * still be validated against the full original title with [isValidTitleMatch].
+     */
+    fun searchCorePrefix(title: String): String? {
+        val cleaned = cleanTitleForHiAnime(normalizeForMatching(title))
+        if (cleaned.isBlank()) return null
+
+        val beforeColon = if (':' in cleaned) cleaned.substringBefore(':').trim() else ""
+        if (beforeColon.length >= 4 && cleanWords(beforeColon).any { it !in WEAK_TITLE_WORDS }) {
+            return beforeColon
+        }
+        val beforeDash = if (" - " in cleaned) cleaned.substringBefore(" - ").trim() else ""
+        if (beforeDash.length >= 4 && cleanWords(beforeDash).any { it !in WEAK_TITLE_WORDS }) {
+            return beforeDash
+        }
+        val tokens = cleaned.split(' ').filter { it.isNotBlank() }
+        if (tokens.size > 6) {
+            return tokens.take(5).joinToString(" ")
+        }
+        return null
+    }
+
     fun cleanTitleForHiAnime(title: String): String {
-        var t = title
+        var t = normalizeForMatching(title)
         t = t.replace(HIANIME_PAREN_TAG_REGEX, "")
         t = t.replace(HIANIME_BRACKET_TAG_REGEX, "")
         t = t.replace('[', ' ').replace(']', ' ')
@@ -63,7 +110,8 @@ object FuzzyMatcher {
     }
 
     fun cleanWords(s: String): List<String> {
-        val raw = WORD_REGEX.findAll(s.lowercase()).map { it.value }.toList()
+        val normalized = normalizeForMatching(s).lowercase()
+        val raw = WORD_REGEX.findAll(normalized).map { it.value }.toList()
         return raw.filter { it !in STOP_WORDS && (it.length > 1 || it.all { c -> c.isDigit() }) }
     }
 
@@ -94,8 +142,8 @@ object FuzzyMatcher {
             if (mSuffixNum != null) {
                 val matchStart = mSuffixNum.range.first
                 val beforeMatch = s.substring(0, matchStart).lowercase()
-                // Don't match if preceded by "part" or "cour"
-                if (!beforeMatch.endsWith("part") && !beforeMatch.endsWith("cour")) {
+                // Don't match if preceded by "part" or "cour" as a standalone word
+                if (!Regex("""\b(?:part|cour)\s*$""").containsMatchIn(beforeMatch)) {
                     season = mSuffixNum.groupValues[1].toIntOrNull()
                 }
             }
@@ -105,8 +153,8 @@ object FuzzyMatcher {
                 if (mSuffixRoman != null) {
                     val matchStart = mSuffixRoman.range.first
                     val beforeMatch = s.substring(0, matchStart).lowercase()
-                    // Don't match if preceded by "part" or "cour"
-                    if (!beforeMatch.endsWith("part") && !beforeMatch.endsWith("cour")) {
+                    // Don't match if preceded by "part" or "cour" as a standalone word
+                    if (!Regex("""\b(?:part|cour)\s*$""").containsMatchIn(beforeMatch)) {
                         season = ROMAN_MAP[mSuffixRoman.groupValues[1]]
                     }
                 }
@@ -115,15 +163,15 @@ object FuzzyMatcher {
 
         if (season == null) {
             when {
-                "stone wars" in s -> season = 2
-                "new world" in s -> season = 3
-                "science future" in s -> season = 4
-                "shibuya incident" in s -> season = 2
-                "yuukaku-hen" in s || "entertainment district" in s -> season = 2
-                "katanakaji no sato" in s || "swordsmith village" in s -> season = 3
-                "hashira geiko" in s || "hashira training" in s -> season = 4
+                "stone wars" in s && "stone" in s -> season = 2
+                "new world" in s && "stone" in s -> season = 3
+                "science future" in s && "stone" in s -> season = 4
+                "shibuya incident" in s && "jujutsu" in s -> season = 2
+                ("yuukaku-hen" in s || "entertainment district" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 2
+                ("katanakaji no sato" in s || "swordsmith village" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 3
+                ("hashira geiko" in s || "hashira training" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 4
                 "thousand-year blood war" in s || "sennen kessen-hen" in s -> season = 2
-                "final season" in s -> season = 4
+                "final season" in s && ("attack on titan" in s || "shingeki" in s) -> season = 4
             }
         }
 
@@ -175,35 +223,40 @@ object FuzzyMatcher {
         return intersection.size.toDouble() / (tokensA.size + tokensB.size - intersection.size)
     }
 
+    fun hasIncompatibleSeasonOrPart(query: String, candidate: String): Boolean {
+        val qInfo = parseSeasonAndPart(query)
+        val cInfo = parseSeasonAndPart(candidate)
+        if (qInfo.season != null && cInfo.season != null && qInfo.season != cInfo.season) return true
+        if (qInfo.season != null && qInfo.season > 1 && (cInfo.season == 1 || cInfo.season == null)) return true
+        if (qInfo.season == null && cInfo.season != null && cInfo.season > 1) return true
+        if (qInfo.part != null && cInfo.part != null && qInfo.part != cInfo.part) return true
+        if (qInfo.part != null && qInfo.part > 1 && (cInfo.part == 1 || cInfo.part == null)) return true
+        if (qInfo.part == null && cInfo.part != null && cInfo.part > 1) return true
+        return false
+    }
+
     fun isValidTitleMatch(query: String, candidateName: String, candidateSlug: String = ""): Boolean {
-        val qLower = query.lowercase().trim()
-        val cLower = candidateName.lowercase().trim()
-        val cSlug = candidateSlug.lowercase().trim()
+        val qLower = normalizeForMatching(query).lowercase().trim()
+        val cLower = normalizeForMatching(candidateName).lowercase().trim()
+        val cSlug = normalizeForMatching(candidateSlug).lowercase().trim()
 
         if (qLower.isEmpty() || cLower.isEmpty()) return false
 
-        val qInfo = parseSeasonAndPart(qLower)
-        val cInfo = parseSeasonAndPart("$cLower ${cSlug.replace('-', ' ')}")
-
-        if (qInfo.season != null && cInfo.season != null && qInfo.season != cInfo.season) {
-            return false
-        }
-        if (qInfo.season != null && qInfo.season > 1 && cInfo.season == 1) {
-            return false
-        }
-        if (qInfo.season != null && qInfo.season > 1 && cInfo.season == null) {
-            return false
-        }
-        if (qInfo.season == null && cInfo.season != null && cInfo.season > 1) {
-            return false
-        }
-        if (qInfo.part != null && cInfo.part != null && qInfo.part != cInfo.part) {
+        val cCombined = "$cLower ${cSlug.replace('-', ' ')}"
+        if (hasIncompatibleSeasonOrPart(qLower, cCombined)) {
             return false
         }
 
         if (qLower == cLower || qLower == cSlug) return true
 
-        val cFullWords = cleanWords("$cLower ${cSlug.replace('-', ' ')}").toSet()
+        // Reject TV/OVA/Movie/Special cross-matches unless the query asks for the same special type.
+        val qSpecial = SPECIAL_REGEX.find(qLower)?.groupValues?.getOrNull(1)?.lowercase()
+        val cSpecial = SPECIAL_REGEX.find(cCombined)?.groupValues?.getOrNull(1)?.lowercase()
+        if (qSpecial != cSpecial && (qSpecial != null || cSpecial != null)) {
+            return false
+        }
+
+        val cFullWords = cleanWords(cCombined).toSet()
         val qSub = extractSubtitleKeywords(qLower)
         if (qSub.isNotEmpty()) {
             val subOverlap = qSub.intersect(cFullWords)
@@ -214,7 +267,7 @@ object FuzzyMatcher {
         }
 
         val qWords = cleanWords(qLower)
-        val cWords = cleanWords("$cLower ${cSlug.replace('-', ' ')}")
+        val cWords = cleanWords(cCombined)
         if (qWords.isEmpty() || cWords.isEmpty()) return false
 
         val setQ = qWords.toSet()
@@ -237,8 +290,64 @@ object FuzzyMatcher {
         val qRatio = overlap.size.toDouble() / setQ.size
         if (qRatio < 0.45 && strongOverlap.size < 2) return false
         if (strongOverlap.isEmpty() && overlap.size < 3) return false
+        if (setQ.size <= 4 && strongOverlap.size <= 1 && overlap.size < setQ.size && qRatio < 0.75) {
+            return false
+        }
 
         return true
+    }
+
+    /**
+     * Shared candidate-scoring heuristic used by HTML/scrape-based anime sources (HiAnime, AniDB, AniNeko).
+     * Assumes candidates have already passed [isValidTitleMatch] or will be gated by the caller.
+     */
+    fun scoreMatchedCandidate(
+        query: String,
+        candidateName: String,
+        candidateSlug: String = ""
+    ): Double {
+        val lowerQ = normalizeForMatching(query).lowercase().trim()
+        val nameL = normalizeForMatching(candidateName).lowercase().trim()
+        val slugL = normalizeForMatching(candidateSlug).lowercase().trim()
+        val slugText = slugL.replace('-', ' ')
+        val fullCandidate = "$nameL $slugText".trim()
+
+        val qInfo = parseSeasonAndPart(lowerQ)
+        val cInfo = parseSeasonAndPart(fullCandidate)
+        val qSub = extractSubtitleKeywords(lowerQ)
+
+        var score = titleSimilarity(lowerQ, nameL) * 100.0
+        score += wordOverlapRatio(lowerQ, fullCandidate) * 80.0
+
+        val expectedSlug = lowerQ.replace(Regex("""[^a-z0-9]+"""), "-").trim('-')
+        if (nameL == lowerQ || (expectedSlug.isNotEmpty() && slugL == expectedSlug)) {
+            score += 200.0
+        } else if (nameL.startsWith(lowerQ.take(maxOf(1, lowerQ.length / 2)))) {
+            score += 30.0
+        } else if (lowerQ in nameL) {
+            score += 15.0
+        }
+
+        if (qInfo.season != null && cInfo.season != null) {
+            score += if (qInfo.season == cInfo.season) 500.0 else -2500.0
+        } else if (qInfo.season != null && qInfo.season > 1 && cInfo.season == 1) {
+            score -= 2500.0
+        }
+
+        if (qInfo.part != null && cInfo.part != null) {
+            score += if (qInfo.part == cInfo.part) 500.0 else -2500.0
+        }
+
+        if (qSub.isNotEmpty()) {
+            val fullWords = cleanWords(fullCandidate).toSet()
+            score += qSub.intersect(fullWords).size * 80.0
+        }
+
+        if ("movie" in slugText && "movie" !in lowerQ) score -= 60.0
+        if ("special" in slugText && "special" !in lowerQ) score -= 50.0
+        if ("ova" in slugText && "ova" !in lowerQ) score -= 40.0
+
+        return score
     }
 
     fun wordOverlapRatio(a: String, b: String): Double {
@@ -262,17 +371,20 @@ object FuzzyMatcher {
         var bestTitleScore = Int.MIN_VALUE
         var exactMatch = false
         val qInfo = parseSeasonAndPart(query)
+        val anyValid = rawTitles.any { isValidTitleMatch(query, it) }
 
         for (raw in rawTitles) {
             val t = cleanForSearch(raw)
+            val simScore = (titleSimilarity(query, raw) * 8_000).toInt() +
+                (wordOverlapRatio(query, raw) * 4_000).toInt()
             var candidateScore = when {
                 t == q -> {
                     exactMatch = true
                     100_000
                 }
-                t.startsWith("$q ") -> 20_000
-                q.isNotEmpty() && q in t -> 5_000
-                else -> 0
+                t.startsWith("$q ") -> 20_000 + simScore
+                q.isNotEmpty() && q in t -> 5_000 + simScore
+                else -> simScore
             }
 
             val tInfo = parseSeasonAndPart(raw)
@@ -289,6 +401,9 @@ object FuzzyMatcher {
         }
 
         var score = if (bestTitleScore == Int.MIN_VALUE) 0 else bestTitleScore
+        if (!anyValid && !exactMatch) {
+            score -= 25_000
+        }
 
         val isSpecial = SPECIAL_REGEX.containsMatchIn(title)
         val asksSpecial = SPECIAL_REGEX.containsMatchIn(query)

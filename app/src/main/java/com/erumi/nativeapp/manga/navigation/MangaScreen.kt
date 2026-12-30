@@ -33,8 +33,14 @@ sealed class MangaScreen(
         }
     }
 
+    data object DownloadedDetail : MangaScreen("downloaded_manga_detail/{mangaKey}", "Downloaded Manhua") {
+        fun createRoute(mangaKey: String): String {
+            return "downloaded_manga_detail/${NavArgCodec.encode(mangaKey)}"
+        }
+    }
+
     data object Reader : MangaScreen(
-        "manga_reader/{mangaUrl}/{chapterUrl}/{mangaId}/{title}/{cover}/{chapterId}/{chapterName}/{chapterNumber}",
+        "manga_reader/{mangaUrl}/{chapterUrl}/{mangaId}/{title}/{cover}/{chapterId}/{chapterName}/{chapterNumber}?downloadedOnly={downloadedOnly}",
         "Reader"
     ) {
         fun createRoute(
@@ -45,10 +51,11 @@ sealed class MangaScreen(
             cover: String?,
             chapterId: String,
             chapterName: String,
-            chapterNumber: Float?
+            chapterNumber: Float?,
+            downloadedOnly: Boolean = false
         ): String {
             return "manga_reader/${NavArgCodec.encode(mangaUrl)}/${NavArgCodec.encode(chapterUrl)}/${NavArgCodec.encode(mangaId)}/${NavArgCodec.encode(title)}/" +
-                "${NavArgCodec.encode(cover)}/${NavArgCodec.encode(chapterId)}/${NavArgCodec.encode(chapterName)}/${chapterNumber ?: -1f}"
+                "${NavArgCodec.encode(cover)}/${NavArgCodec.encode(chapterId)}/${NavArgCodec.encode(chapterName)}/${chapterNumber ?: -1f}?downloadedOnly=$downloadedOnly"
         }
     }
 

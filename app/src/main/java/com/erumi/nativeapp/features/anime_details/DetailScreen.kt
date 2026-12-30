@@ -152,6 +152,7 @@ fun DetailScreen(
         else state.episodes.chunked(EPISODE_CHUNK_SIZE)
     }
     val visibleEpisodes = episodeChunks.getOrNull(state.selectedChunk).orEmpty()
+    val gridChunked = remember(visibleEpisodes) { visibleEpisodes.chunked(5) }
 
     // Resolve images for the anime without flashing placeholders if poster/banner already exist
     var resolvedBanner by remember { mutableStateOf<String?>(null) }
@@ -704,7 +705,6 @@ fun DetailScreen(
                     }
                 } else if (isGridMode) {
                     // Grid Mode: 5 episodes per row
-                    val gridChunked = visibleEpisodes.chunked(5)
                     items(
                         count = gridChunked.size,
                         key = { rowIndex -> "grid_${gridChunked[rowIndex].first().episodeNumber}" }

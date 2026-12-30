@@ -1,6 +1,7 @@
 package com.erumi.nativeapp.manga.data.download
 
 import android.content.Context
+import androidx.room.withTransaction
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
@@ -13,9 +14,11 @@ import com.erumi.nativeapp.manga.data.local.MangaDownloadEntity
 import com.erumi.nativeapp.manga.data.local.MangaPreferencesDataStore
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadItem
 import com.erumi.nativeapp.manga.domain.models.MangaDownloadStatus
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.UUID
 
@@ -37,28 +40,40 @@ class MangaDownloadManager(
         chapterName: String,
         coverUrl: String?
     ): String {
-        val existing = db.downloadDao().getByChapter(chapterId)
-        if (existing != null && existing.status in setOf("QUEUED", "DOWNLOADING", "COMPLETED")) {
-            return existing.id
-        }
+        var alreadyActive = false
+        val id = db.withTransaction {
+            val existing = db.downloadDao().getByChapter(chapterId)
+            val activeStatuses = setOf(
+                MangaDownloadStatus.PENDING.name,
+                MangaDownloadStatus.QUEUED.name,
+                MangaDownloadStatus.DOWNLOADING.name,
+                MangaDownloadStatus.COMPLETED.name
+            )
+            if (existing != null && existing.status in activeStatuses) {
+                alreadyActive = true
+                return@withTransaction existing.id
+            }
 
-        val id = existing?.id ?: UUID.nameUUIDFromBytes(chapterId.toByteArray()).toString()
-        val entity = MangaDownloadEntity(
-            id = id,
-            mangaId = mangaId,
-            sourceId = sourceId,
-            mangaTitle = mangaTitle,
-            chapterId = chapterId,
-            chapterUrl = chapterUrl,
-            chapterName = chapterName,
-            coverUrl = coverUrl,
-            status = MangaDownloadStatus.QUEUED.name,
-            progress = 0,
-            localDir = existing?.localDir,
-            error = null,
-            createdAt = System.currentTimeMillis()
-        )
-        db.downloadDao().upsert(entity)
+            val resolvedId = existing?.id ?: UUID.nameUUIDFromBytes(chapterId.toByteArray(Charsets.UTF_8)).toString()
+            val entity = MangaDownloadEntity(
+                id = resolvedId,
+                mangaId = mangaId,
+                sourceId = sourceId,
+                mangaTitle = mangaTitle,
+                chapterId = chapterId,
+                chapterUrl = chapterUrl,
+                chapterName = chapterName,
+                coverUrl = coverUrl,
+                status = MangaDownloadStatus.QUEUED.name,
+                progress = 0,
+                localDir = existing?.localDir,
+                error = null,
+                createdAt = System.currentTimeMillis()
+            )
+            db.downloadDao().upsert(entity)
+            resolvedId
+        }
+        if (alreadyActive) return id
 
         val wifiOnly = preferences.downloadSettings.first().wifiOnly
         val constraints = Constraints.Builder()
@@ -91,19 +106,25 @@ class MangaDownloadManager(
         )
     }
 
-    suspend fun delete(downloadId: String) {
-        val item = db.downloadDao().get(downloadId)
-        item?.localDir?.let { dir ->
-            runCatching { File(dir).deleteRecursively() }
-        }
+    suspend fun delete(downloadId: String) = withContext(Dispatchers.IO) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(downloadId))
+        val item = db.downloadDao().get(downloadId)
+        val rootCanonical = runCatching { File(context.filesDir, "manga_downloads").canonicalPath }.getOrNull()
+        item?.localDir?.let { dir ->
+            runCatching {
+                val target = File(dir)
+                if (rootCanonical != null && target.canonicalPath.startsWith(rootCanonical + File.separator)) {
+                    target.deleteRecursively()
+                }
+            }
+        }
         db.downloadDao().delete(downloadId)
     }
 
-    suspend fun storageUsageBytes(): Long {
+    suspend fun storageUsageBytes(): Long = withContext(Dispatchers.IO) {
         val root = File(context.filesDir, "manga_downloads")
-        if (!root.exists()) return 0L
-        return root.walkBottomUp().filter { it.isFile }.map { it.length() }.sum()
+        if (!root.exists()) return@withContext 0L
+        root.walkBottomUp().filter { it.isFile }.map { it.length() }.sum()
     }
 
     private fun workName(id: String) = "manga_download_$id"

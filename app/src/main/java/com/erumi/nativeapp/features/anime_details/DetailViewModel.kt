@@ -13,6 +13,8 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 
 data class DetailUiState(
     val anime: Anime? = null,
@@ -37,6 +39,7 @@ class DetailViewModel(
     private val animeRepo = container.animeRepository
     private val libraryRepo = container.userLibraryRepository
     private val preferencesDataStore = container.userPreferencesDataStore
+    private val downloadResolveSemaphore = Semaphore(3)
 
     private val _uiState = MutableStateFlow(DetailUiState())
     val uiState: StateFlow<DetailUiState> = _uiState.asStateFlow()
@@ -85,12 +88,18 @@ class DetailViewModel(
 
             _uiState.update { it.copy(anime = baseAnime) }
 
-            // 2. Episode list: prefer HiAnime (via english/romaji/synonyms). Pass aired
+            // 2. Episode list: prefer HiAnime (via validated english/romaji/synonyms). Pass aired
             // count from AniList only as a last-resort hint - never invent 12 eps.
+            val knownAliases = if (baseAnime.id != "temp_${animeTitle.hashCode()}") {
+                listOfNotNull(baseAnime.englishName, baseAnime.romajiName) + baseAnime.synonyms
+            } else {
+                emptyList()
+            }
             try {
                 val eps = animeRepo.getEpisodes(
                     animeTitle,
-                    totalEpisodes = baseAnime.episodes.takeIf { it > 0 }
+                    totalEpisodes = baseAnime.episodes.takeIf { it > 0 },
+                    knownAliases = knownAliases
                 )
                 _uiState.update { it.copy(episodes = eps, isLoading = false, isRefreshing = false, error = null) }
             } catch (e: CancellationException) {
@@ -153,14 +162,23 @@ class DetailViewModel(
                     .filter { it.animeTitle.equals(animeTitle, ignoreCase = true) }
                     .associateBy { it.episodeNumber }
                 _uiState.update { current ->
-                    val resolvedEpisodes = if (current.episodes.isEmpty() && filtered.isNotEmpty()) {
-                        filtered.keys.sorted().map { epNum ->
+                    // Preserve optimistic in-flight PENDING entries until Room catches up.
+                    val merged = filtered.toMutableMap()
+                    current.downloadsMap.forEach { (epNum, item) ->
+                        if (epNum !in merged &&
+                            (item.status == DownloadStatus.PENDING || item.status == DownloadStatus.FAILED)
+                        ) {
+                            merged[epNum] = item
+                        }
+                    }
+                    val resolvedEpisodes = if (current.episodes.isEmpty() && merged.isNotEmpty()) {
+                        merged.keys.sorted().map { epNum ->
                             Episode(episodeNumber = epNum, title = "Episode $epNum")
                         }
                     } else {
                         current.episodes
                     }
-                    current.copy(downloadsMap = filtered, episodes = resolvedEpisodes)
+                    current.copy(downloadsMap = merged, episodes = resolvedEpisodes)
                 }
             }
         }
@@ -210,7 +228,9 @@ class DetailViewModel(
                 "sub"
             }
             val stream = try {
-                animeRepo.resolveStream(animeTitle, episodeNumber, audioPref)
+                downloadResolveSemaphore.withPermit {
+                    animeRepo.resolveStream(animeTitle, episodeNumber, audioPref)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

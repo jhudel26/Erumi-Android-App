@@ -3,10 +3,10 @@ package com.erumi.nativeapp.engine.sources
 import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.network.ApiClient
 import com.erumi.nativeapp.core.utils.FuzzyMatcher
+import com.erumi.nativeapp.core.utils.JsonUtils
 import com.erumi.nativeapp.domain.model.Anime
 import com.erumi.nativeapp.domain.model.Episode
 import com.erumi.nativeapp.domain.model.StreamSource
-import com.google.gson.Gson
 import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -18,7 +18,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) : AnimeSource {
 
     override val name: String = "AllAnime"
-    private val gson = Gson()
+    private val gson get() = JsonUtils.gson
 
     override suspend fun search(query: String): List<Anime> = withContext(Dispatchers.IO) {
         val clean = FuzzyMatcher.cleanForSearch(query)
@@ -52,8 +52,9 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
     }
 
     override suspend fun browse(genre: String?, page: Int, limit: Int): List<Anime> = withContext(Dispatchers.IO) {
-        val sortBy = if (!genre.isNullOrBlank()) "Latest_Update" else "Trending"
-        val genres = if (!genre.isNullOrBlank() && !genre.equals("All", ignoreCase = true)) listOf(genre) else null
+        val isFilteredGenre = !genre.isNullOrBlank() && !genre.equals("All", ignoreCase = true)
+        val sortBy = if (isFilteredGenre) "Latest_Update" else "Trending"
+        val genres = if (isFilteredGenre) listOf(genre!!) else null
         fetchShows(sortBy = sortBy, limit = limit, page = page, genres = genres)
     }
 
@@ -149,21 +150,21 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
                     ?: edge.get("name")?.takeIf { !it.isJsonNull }?.asString ?: continue
 
                 val avail = edge.get("availableEpisodes")?.takeIf { it.isJsonObject }?.asJsonObject
-                val subCount = avail?.get("sub")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                val dubCount = avail?.get("dub")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                val rawCount = avail?.get("raw")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                val epCount = edge.get("episodeCount")?.takeIf { !it.isJsonNull }?.asInt ?: 0
-                val totalEps = maxOf(subCount, dubCount, rawCount, epCount, 1)
+                val subCount = avail?.get("sub")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+                val dubCount = avail?.get("dub")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+                val rawCount = avail?.get("raw")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+                val epCount = edge.get("episodeCount")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+                val totalEps = maxOf(subCount, dubCount, rawCount, epCount, 0)
 
                 var year: Int? = null
                 val seasonObj = edge.get("season")
                 if (seasonObj != null && seasonObj.isJsonObject) {
-                    year = seasonObj.asJsonObject.get("year")?.takeIf { !it.isJsonNull }?.asInt
+                    year = seasonObj.asJsonObject.get("year")?.takeIf { it.isJsonPrimitive }?.asInt
                 }
 
-                val rawThumb = edge.get("thumbnail")?.takeIf { !it.isJsonNull }?.asString
+                val rawThumb = edge.get("thumbnail")?.takeIf { it.isJsonPrimitive }?.asString
                 val poster = normalizeImageUrl(rawThumb)
-                val banner = edge.get("banner")?.takeIf { !it.isJsonNull }?.asString
+                val banner = normalizeImageUrl(edge.get("banner")?.takeIf { it.isJsonPrimitive }?.asString)
 
                 val genreList = mutableListOf<String>()
                 edge.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { g ->
@@ -197,26 +198,6 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
     /**
      * Normalizes AllAnime image URLs to handle protocol-relative URLs.
      */
-    private fun normalizeImageUrl(url: String?): String? {
-        if (url.isNullOrBlank()) return null
-
-        val trimmed = url.trim()
-
-        // Already valid https
-        if (trimmed.startsWith("https://", ignoreCase = true)) {
-            return trimmed
-        }
-
-        // Convert http to https
-        if (trimmed.startsWith("http://", ignoreCase = true)) {
-            return trimmed.replace("http://", "https://", ignoreCase = true)
-        }
-
-        // Handle protocol-relative URLs (//cdn.example.com/image.jpg)
-        if (trimmed.startsWith("//")) {
-            return "https:$trimmed"
-        }
-
-        return null
-    }
+    private fun normalizeImageUrl(url: String?): String? =
+        com.erumi.nativeapp.core.utils.normalizeHttpsImageUrl(url)
 }

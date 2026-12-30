@@ -51,12 +51,7 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
         observeActiveSource()
     }
 
-    fun isOnline(): Boolean {
-        val cm = getApplication<Application>().getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }
+    fun isOnline(): Boolean = com.erumi.nativeapp.core.utils.isDeviceOnline(getApplication())
 
     private fun observeActiveSource() {
         viewModelScope.launch {
@@ -185,7 +180,7 @@ class MangaHomeViewModel(application: Application) : AndroidViewModel(applicatio
         }
         if (existingProgress != null) {
             onOpenReader(
-                existingProgress.mangaId,
+                manga.url,
                 existingProgress.chapterUrl,
                 existingProgress.mangaId,
                 existingProgress.mangaTitle,

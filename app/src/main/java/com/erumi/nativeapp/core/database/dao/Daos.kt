@@ -21,6 +21,9 @@ interface WatchHistoryDao {
     @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
     fun getAllHistoryFlow(): Flow<List<WatchHistoryEntity>>
 
+    @Query("SELECT * FROM watch_history ORDER BY watchedAt DESC")
+    suspend fun getAllHistory(): List<WatchHistoryEntity>
+
     @Query("SELECT * FROM watch_history WHERE animeId = :animeId ORDER BY watchedAt DESC")
     suspend fun getHistoryForAnime(animeId: String): List<WatchHistoryEntity>
 
@@ -42,6 +45,9 @@ interface ContinueWatchingDao {
     @Query("SELECT * FROM continue_watching ORDER BY updatedAt DESC")
     fun getContinueWatchingFlow(): Flow<List<ContinueWatchingEntity>>
 
+    @Query("SELECT * FROM continue_watching ORDER BY updatedAt DESC")
+    suspend fun getAll(): List<ContinueWatchingEntity>
+
     @Query("SELECT * FROM continue_watching WHERE animeId = :animeId LIMIT 1")
     suspend fun getByAnimeId(animeId: String): ContinueWatchingEntity?
 
@@ -62,6 +68,9 @@ interface WatchlistDao {
 
     @Query("SELECT * FROM watchlist ORDER BY addedAt DESC")
     fun getWatchlistFlow(): Flow<List<WatchlistEntity>>
+
+    @Query("SELECT * FROM watchlist ORDER BY addedAt DESC")
+    suspend fun getAll(): List<WatchlistEntity>
 
     @Query("SELECT EXISTS(SELECT 1 FROM watchlist WHERE animeId = :animeId)")
     fun isInWatchlistFlow(animeId: String): Flow<Boolean>
@@ -101,6 +110,9 @@ interface DownloadDao {
 
     @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloadedBytes, totalBytes = :totalBytes WHERE id = :id")
     suspend fun updateProgress(id: String, status: com.erumi.nativeapp.domain.model.DownloadStatus, progress: Int, downloadedBytes: Long, totalBytes: Long)
+
+    @Query("UPDATE downloads SET status = :status WHERE id = :id")
+    suspend fun updateStatus(id: String, status: com.erumi.nativeapp.domain.model.DownloadStatus)
 }
 
 @Dao

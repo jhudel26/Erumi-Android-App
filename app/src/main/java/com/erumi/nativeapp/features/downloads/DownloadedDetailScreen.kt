@@ -158,8 +158,13 @@ fun DownloadedDetailScreen(
                 }
             }
 
-            val completedEps = group.episodes.filter { it.status == DownloadStatus.COMPLETED }.sortedBy { it.episodeNumber }
-            val firstPlayableEp = completedEps.firstOrNull() ?: group.episodes.firstOrNull()
+            val sortedEpisodes = remember(group.episodes) {
+                group.episodes.sortedBy { it.episodeNumber }
+            }
+            val completedEps = remember(sortedEpisodes) {
+                sortedEpisodes.filter { it.status == DownloadStatus.COMPLETED }
+            }
+            val firstPlayableEp = completedEps.firstOrNull() ?: sortedEpisodes.firstOrNull()
             val totalMb = group.totalDownloadedBytes / (1024 * 1024)
 
             LazyColumn(
@@ -305,7 +310,7 @@ fun DownloadedDetailScreen(
 
                 // 3. Downloaded Episodes List (ONLY downloaded/in-progress episodes)
                 items(
-                    items = group.episodes.sortedBy { it.episodeNumber },
+                    items = sortedEpisodes,
                     key = { it.id }
                 ) { ep ->
                     Row(

@@ -121,11 +121,15 @@ class ManhuaScanSource(
                 author = author,
                 artist = author,
                 chapterCount = chapters.size,
-                updatedAt = chapters.firstOrNull()?.uploadedAt
+                updatedAt = chapters.firstOrNull()?.uploadedAt,
+                prefetchedChapters = chapters
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { fallback.getDetails(mangaUrl) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load ManhuaScan details", it)
+            }
         )
     }
 
@@ -136,7 +140,10 @@ class ManhuaScanSource(
             parseChapters(doc, absolute)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { fallback.getChapters(mangaUrl) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load ManhuaScan chapters", it)
+            }
         )
     }
 
@@ -157,7 +164,10 @@ class ManhuaScanSource(
             }
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { fallback.getChapterPages(chapterUrl) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load ManhuaScan chapter pages", it)
+            }
         )
     }
 
@@ -173,11 +183,13 @@ class ManhuaScanSource(
 
             MangaPagedResult(items, hasNext)
         }
-        if (result.isSuccess && result.getOrNull()?.items?.isNotEmpty() == true) {
-            MangaResult.Success(result.getOrThrow())
-        } else {
-            MangaResult.Error(result.exceptionOrNull()?.message ?: "Failed to connect to ManhuaScan", result.exceptionOrNull())
-        }
+        result.fold(
+            onSuccess = { MangaResult.Success(it) },
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to connect to ManhuaScan", it)
+            }
+        )
     }
 
     private fun elementToManga(element: Element): Manga? {

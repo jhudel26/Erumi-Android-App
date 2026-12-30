@@ -58,36 +58,6 @@ class KitsuArtworkProvider(
         }
     }
 
-    suspend fun getAnimeById(kitsuId: Int): KitsuAnime? = withContext(Dispatchers.IO) {
-        try {
-            val request = Request.Builder()
-                .url("$BASE_URL/anime/$kitsuId")
-                .header("Accept", "application/vnd.api+json")
-                .header("Content-Type", "application/vnd.api+json")
-                .get()
-                .build()
-
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Kitsu get by ID failed: ${response.code}")
-                    return@withContext null
-                }
-
-                val body = response.body?.string() ?: return@withContext null
-                val json = gson.fromJson(body, JsonObject::class.java) ?: return@withContext null
-                val data = json.get("data")?.takeIf { it.isJsonObject }?.asJsonObject
-                    ?: return@withContext null
-
-                parseKitsuAnime(data)
-            }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Log.e(TAG, "Error getting Kitsu by ID: ${e.message}")
-            null
-        }
-    }
-
     private fun parseKitsuAnime(data: JsonObject): KitsuAnime {
         val attributes = data.get("attributes")?.takeIf { it.isJsonObject }?.asJsonObject
         val titles = attributes?.get("titles")?.takeIf { it.isJsonObject }?.asJsonObject

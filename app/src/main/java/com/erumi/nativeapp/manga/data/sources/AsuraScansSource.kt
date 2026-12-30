@@ -1,5 +1,7 @@
 package com.erumi.nativeapp.manga.data.sources
 
+import com.erumi.nativeapp.core.utils.JsonUtils
+import com.erumi.nativeapp.core.utils.asStringOrNull
 import com.erumi.nativeapp.manga.domain.models.Manga
 import com.erumi.nativeapp.manga.domain.models.MangaChapter
 import com.erumi.nativeapp.manga.domain.models.MangaContentType
@@ -10,6 +12,8 @@ import com.erumi.nativeapp.manga.domain.models.MangaPublicationStatus
 import com.erumi.nativeapp.manga.domain.models.MangaResult
 import com.erumi.nativeapp.manga.domain.models.MangaSortOption
 import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
+import com.google.gson.JsonObject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -121,7 +125,10 @@ class AsuraScansSource(
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Asura Scans details", it) }
+            onFailure = {
+                if (it is CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Asura Scans details", it)
+            }
         )
     }
 
@@ -132,7 +139,10 @@ class AsuraScansSource(
             parseChapters(doc, absolute)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Asura Scans chapters", it) }
+            onFailure = {
+                if (it is CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Asura Scans chapters", it)
+            }
         )
     }
 
@@ -141,18 +151,45 @@ class AsuraScansSource(
             val absolute = absolutize(chapterUrl)
             val (doc, body) = fetchDocumentWithRaw(absolute)
 
-            // 1. Try parsing Astro ChapterReader props in HTML
-            val pageRegex = Regex(""""url":\[0,"(https://[^"]+)"]""")
-            val matchedPages = pageRegex.findAll(body).mapIndexed { index, m ->
-                MangaPage(index = index, imageUrl = m.groupValues[1])
-            }.toList()
-
-            if (matchedPages.isNotEmpty()) {
-                return@runCatching matchedPages
+            // 1. Parse Astro ChapterReader island props (Jsoup decodes &quot; HTML entities automatically)
+            val islandPages = parseAstroChapterReaderPages(doc)
+            if (islandPages.isNotEmpty()) {
+                return@runCatching islandPages
             }
 
-            // 2. Fallback to img elements
-            val images = doc.select("img[src*=/chapters/], img[src*=/asura-images/chapters/], .w-full img")
+            // 2. Fallback: raw/HTML-escaped Astro "url":[0,"https://..."] scoped away from covers/logos
+            val pageRegex = Regex("""(?:"|&quot;)url(?:"|&quot;):\[0,(?:"|&quot;)(https://[^"&]+)(?:"|&quot;)]""")
+            val regexPages = pageRegex.findAll(body)
+                .map { it.groupValues[1] }
+                .filter { isPageImageUrl(it) }
+                .distinct()
+                .mapIndexed { index, url -> MangaPage(index = index, imageUrl = url) }
+                .toList()
+            if (regexPages.isNotEmpty()) {
+                return@runCatching regexPages
+            }
+
+            // 3. Fallback: SSR reader <img> elements (data-page-index gives exact order)
+            val indexedImages = doc.select("img[data-page-index]")
+                .mapNotNull { el ->
+                    val idx = el.attr("data-page-index").toIntOrNull() ?: return@mapNotNull null
+                    val url = el.imgAttr()
+                    if (url.isBlank() || !isPageImageUrl(url)) return@mapNotNull null
+                    idx to url
+                }
+                .sortedBy { it.first }
+                .map { it.second }
+                .distinct()
+            if (indexedImages.isNotEmpty()) {
+                return@runCatching indexedImages.mapIndexed { index, url ->
+                    MangaPage(index = index, imageUrl = url)
+                }
+            }
+
+            // 4. Generic <img> fallback (supports /chapters/ and /chapters-merged/ and ?v= query params)
+            val images = doc.select(
+                "img[src*=/chapters/], img[src*=/chapters-merged/], img[src*=/asura-images/chapters], .w-full img"
+            )
                 .map { it.imgAttr() }
                 .filter { isPageImageUrl(it) }
                 .distinct()
@@ -166,8 +203,38 @@ class AsuraScansSource(
             }
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Asura Scans pages", it) }
+            onFailure = {
+                if (it is CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Asura Scans pages", it)
+            }
         )
+    }
+
+    private fun parseAstroChapterReaderPages(doc: Document): List<MangaPage> {
+        val island = doc.selectFirst("astro-island[component-url*=ChapterReader]")
+            ?: doc.selectFirst("astro-island[props*=pages]")
+            ?: return emptyList()
+        val propsJson = island.attr("props").takeIf { it.isNotBlank() } ?: return emptyList()
+        return runCatching {
+            val root = JsonUtils.gson.fromJson(propsJson, JsonObject::class.java) ?: return@runCatching emptyList()
+            val pagesTuple = root.get("pages")?.takeIf { it.isJsonArray }?.asJsonArray ?: return@runCatching emptyList()
+            val pagesArray = if (pagesTuple.size() > 1) pagesTuple.get(1)?.takeIf { it.isJsonArray }?.asJsonArray else null
+            if (pagesArray == null) return@runCatching emptyList()
+            val urls = mutableListOf<String>()
+            for (entry in pagesArray) {
+                if (!entry.isJsonArray) continue
+                val entryArr = entry.asJsonArray
+                if (entryArr.size() <= 1) continue
+                val pageObj = entryArr.get(1)?.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+                val urlTuple = pageObj.get("url")?.takeIf { it.isJsonArray }?.asJsonArray ?: continue
+                if (urlTuple.size() <= 1) continue
+                val url = urlTuple.get(1).asStringOrNull() ?: continue
+                if (url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true)) {
+                    urls.add(url)
+                }
+            }
+            urls.mapIndexed { index, url -> MangaPage(index = index, imageUrl = url) }
+        }.getOrDefault(emptyList())
     }
 
     private suspend fun fetchMangaList(url: String): MangaResult<MangaPagedResult> = withContext(Dispatchers.IO) {
@@ -183,7 +250,10 @@ class AsuraScansSource(
             MangaPagedResult(items, hasNext)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Asura Scans manga list", it) }
+            onFailure = {
+                if (it is CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Asura Scans manga list", it)
+            }
         )
     }
 
@@ -298,10 +368,15 @@ class AsuraScansSource(
     }
 
     private fun isPageImageUrl(url: String): Boolean {
-        val lower = url.lowercase(Locale.US)
-        if (lower.contains("logo") || lower.contains("banner") || lower.contains("avatar") || lower.contains("cover")) return false
-        return lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".png") ||
-            lower.endsWith(".webp") || lower.contains("/chapters/")
+        val cleanPath = url.substringBefore('?').substringBefore('#').lowercase(Locale.US)
+        if (cleanPath.contains("/covers/") || cleanPath.contains("/logo") ||
+            cleanPath.contains("/avatar") || cleanPath.contains("/banner")
+        ) {
+            return false
+        }
+        return cleanPath.endsWith(".jpg") || cleanPath.endsWith(".jpeg") || cleanPath.endsWith(".png") ||
+            cleanPath.endsWith(".webp") || cleanPath.endsWith(".avif") ||
+            cleanPath.contains("/chapters/") || cleanPath.contains("/chapters-merged/")
     }
 
     companion object {

@@ -17,6 +17,7 @@ import androidx.navigation.navArgument
 import com.erumi.nativeapp.manga.data.local.ErumiExperience
 import com.erumi.nativeapp.manga.presentation.details.MangaDetailsScreen
 import com.erumi.nativeapp.manga.presentation.discover.MangaDiscoverScreen
+import com.erumi.nativeapp.manga.presentation.downloads.DownloadedMangaDetailScreen
 import com.erumi.nativeapp.manga.presentation.downloads.MangaDownloadsScreen
 import com.erumi.nativeapp.manga.presentation.history.MangaHistoryScreen
 import com.erumi.nativeapp.manga.presentation.home.MangaHomeScreen
@@ -45,7 +46,7 @@ fun MangaNavGraph(
     val navController = rememberNavController()
     val tourState = rememberErumiTourState(ErumiExperience.MANGA, onCompleted = onTourCompleted)
     val hiddenBottomBarRoutes = remember {
-        listOf("manga_reader", "manga_details", "manga_history", "manga_search")
+        listOf("manga_reader", "manga_details", "downloaded_manga_detail", "manga_history", "manga_search")
     }
 
     LaunchedEffect(startTourOnLaunch) {
@@ -82,7 +83,7 @@ fun MangaNavGraph(
                             onContinueReading = { progress ->
                                 navController.navigate(
                                     MangaScreen.Reader.createRoute(
-                                        mangaUrl = progress.mangaId,
+                                        mangaUrl = "",
                                         chapterUrl = progress.chapterUrl,
                                         mangaId = progress.mangaId,
                                         title = progress.mangaTitle,
@@ -167,8 +168,39 @@ fun MangaNavGraph(
                     // Downloads
                     composable(MangaScreen.Downloads.route) {
                         MangaDownloadsScreen(
-                            onMangaClick = { mangaId ->
-                                navController.navigate(MangaScreen.Details.createRoute(mangaId))
+                            onMangaClick = { mangaKey ->
+                                navController.navigate(MangaScreen.DownloadedDetail.createRoute(mangaKey))
+                            }
+                        )
+                    }
+
+                    // Downloaded Manhua Detail (Offline Only Chapters)
+                    composable(
+                        route = MangaScreen.DownloadedDetail.route,
+                        arguments = listOf(navArgument("mangaKey") { type = NavType.StringType })
+                    ) { backStackEntry ->
+                        val decodedKey = NavArgCodec.decode(backStackEntry.arguments?.getString("mangaKey"))
+
+                        DownloadedMangaDetailScreen(
+                            mangaKey = decodedKey,
+                            onBackClick = { navController.popBackStack() },
+                            onReadChapter = { mangaUrl, chapterUrl, mangaId, title, cover, chapterId, chapterName, chapterNumber ->
+                                navController.navigate(
+                                    MangaScreen.Reader.createRoute(
+                                        mangaUrl = mangaUrl,
+                                        chapterUrl = chapterUrl,
+                                        mangaId = mangaId,
+                                        title = title,
+                                        cover = cover,
+                                        chapterId = chapterId,
+                                        chapterName = chapterName,
+                                        chapterNumber = chapterNumber,
+                                        downloadedOnly = true
+                                    )
+                                )
+                            },
+                            onViewOnlineDetails = { target ->
+                                navController.navigate(MangaScreen.Details.createRoute(target))
                             }
                         )
                     }
@@ -221,11 +253,16 @@ fun MangaNavGraph(
                             navArgument("cover") { type = NavType.StringType },
                             navArgument("chapterId") { type = NavType.StringType },
                             navArgument("chapterName") { type = NavType.StringType },
-                            navArgument("chapterNumber") { type = NavType.FloatType }
+                            navArgument("chapterNumber") { type = NavType.FloatType },
+                            navArgument("downloadedOnly") {
+                                type = NavType.BoolType
+                                defaultValue = false
+                            }
                         )
                     ) { backStackEntry ->
                         val chapterNumber = backStackEntry.arguments?.getFloat("chapterNumber")
                             ?.takeIf { it >= 0f }
+                        val downloadedOnly = backStackEntry.arguments?.getBoolean("downloadedOnly") ?: false
 
                         val args = ReaderArgs(
                             mangaUrl = NavArgCodec.decode(backStackEntry.arguments?.getString("mangaUrl")),
@@ -235,14 +272,14 @@ fun MangaNavGraph(
                             coverUrl = NavArgCodec.decode(backStackEntry.arguments?.getString("cover")).ifBlank { null },
                             chapterId = NavArgCodec.decode(backStackEntry.arguments?.getString("chapterId")),
                             chapterName = NavArgCodec.decode(backStackEntry.arguments?.getString("chapterName")),
-                            chapterNumber = chapterNumber
+                            chapterNumber = chapterNumber,
+                            downloadedOnly = downloadedOnly
                         )
 
                         MangaReaderScreen(
                             argsEncoded = args,
                             onBack = {
-                                val popped = navController.popBackStack(MangaScreen.Details.route, inclusive = false)
-                                if (!popped) {
+                                if (!navController.popBackStack()) {
                                     val targetManga = if (args.mangaUrl.isNotBlank()) args.mangaUrl else args.mangaId
                                     navController.navigate(MangaScreen.Details.createRoute(targetManga)) {
                                         popUpTo(MangaScreen.Reader.route) { inclusive = true }
@@ -259,7 +296,8 @@ fun MangaNavGraph(
                                         cover = newArgs.coverUrl,
                                         chapterId = newArgs.chapterId,
                                         chapterName = newArgs.chapterName,
-                                        chapterNumber = newArgs.chapterNumber
+                                        chapterNumber = newArgs.chapterNumber,
+                                        downloadedOnly = newArgs.downloadedOnly
                                     )
                                 ) {
                                     popUpTo(MangaScreen.Reader.route) { inclusive = true }
