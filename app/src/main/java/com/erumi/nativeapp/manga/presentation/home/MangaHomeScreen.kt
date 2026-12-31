@@ -161,7 +161,7 @@ fun MangaHomeScreen(
             state.error != null && state.popular.isEmpty() -> MediaErrorState(state.error!!, onRetry = viewModel::refresh)
             else -> {
                 LazyColumn(
-                    contentPadding = PaddingValues(bottom = 24.dp),
+                    contentPadding = PaddingValues(bottom = 104.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (state.spotlightManga.isNotEmpty()) {

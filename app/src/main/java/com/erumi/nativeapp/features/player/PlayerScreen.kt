@@ -64,6 +64,7 @@ import androidx.compose.material.icons.filled.Forward10
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
@@ -232,7 +233,16 @@ fun PlayerScreen(
         volumeLevel = if (max > 0) cur.toFloat() / max else 0f
 
         val curBrightness = activity?.window?.attributes?.screenBrightness ?: -1f
-        brightnessLevel = if (curBrightness in 0f..1f) curBrightness else 0.5f
+        brightnessLevel = if (curBrightness in 0f..1f) {
+            curBrightness
+        } else {
+            runCatching {
+                android.provider.Settings.System.getInt(
+                    context.contentResolver,
+                    android.provider.Settings.System.SCREEN_BRIGHTNESS
+                ) / 255f
+            }.getOrDefault(0.5f).coerceIn(0.05f, 1f)
+        }
     }
 
     LaunchedEffect(isControlsVisible, state.isPlaying, isDraggingSlider, activeSheet) {
@@ -274,9 +284,11 @@ fun PlayerScreen(
             autoPlayCountdown = count - 1
         } else {
             delay(1000)
-            val nextEp = state.currentEpisodeNumber + 1
+            val sorted = state.episodes.sortedBy { it.episodeNumber }
+            val idx = sorted.indexOfFirst { it.episodeNumber == state.currentEpisodeNumber }
+            val hasNext = if (idx >= 0) idx < sorted.lastIndex else state.currentEpisodeNumber < state.totalEpisodes
             autoPlayCountdown = null
-            if (nextEp <= state.totalEpisodes) {
+            if (hasNext) {
                 viewModel.playNextEpisode()
             } else {
                 viewModel.cancelAutoPlay()
@@ -288,8 +300,11 @@ fun PlayerScreen(
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
-                    isLifecyclePaused = true
-                    viewModel.pause()
+                    val inPip = activity?.isInPictureInPictureMode == true
+                    if (!inPip) {
+                        isLifecyclePaused = true
+                        viewModel.pause()
+                    }
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     isLifecyclePaused = false
@@ -329,6 +344,9 @@ fun PlayerScreen(
 
     val subtitleBottomPaddingPx = remember(density) { with(density) { 24.dp.roundToPx() } }
 
+    var isHoldingFastForward by remember { mutableStateOf(false) }
+    var speedBeforeHold by remember { mutableFloatStateOf(1f) }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -348,17 +366,20 @@ fun PlayerScreen(
                     subtitleView?.apply {
                         setUserDefaultStyle()
                         setUserDefaultTextSize()
-                        setStyle(
-                            CaptionStyleCompat(
-                                android.graphics.Color.WHITE,
-                                android.graphics.Color.TRANSPARENT,
-                                android.graphics.Color.TRANSPARENT,
-                                CaptionStyleCompat.EDGE_TYPE_OUTLINE,
-                                android.graphics.Color.BLACK,
-                                android.graphics.Typeface.DEFAULT_BOLD
+                        val captioningManager = ctx.getSystemService(Context.CAPTIONING_SERVICE) as? android.view.accessibility.CaptioningManager
+                        if (captioningManager?.isEnabled != true) {
+                            setStyle(
+                                CaptionStyleCompat(
+                                    android.graphics.Color.WHITE,
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT,
+                                    CaptionStyleCompat.EDGE_TYPE_OUTLINE,
+                                    android.graphics.Color.BLACK,
+                                    android.graphics.Typeface.DEFAULT_BOLD
+                                )
                             )
-                        )
-                        setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                            setFixedTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+                        }
                         visibility = View.VISIBLE
                         setPadding(0, 0, 0, subtitleBottomPaddingPx)
                     }
@@ -383,6 +404,22 @@ fun PlayerScreen(
                 .fillMaxSize()
                 .pointerInput(isLocked) {
                     detectTapGestures(
+                        onPress = {
+                            try {
+                                awaitRelease()
+                            } finally {
+                                if (isHoldingFastForward) {
+                                    isHoldingFastForward = false
+                                    viewModel.setPlaybackSpeed(speedBeforeHold)
+                                }
+                            }
+                        },
+                        onLongPress = {
+                            if (isLocked || state.error != null || state.isBuffering) return@detectTapGestures
+                            speedBeforeHold = state.playbackSpeed
+                            isHoldingFastForward = true
+                            viewModel.setPlaybackSpeed(2f)
+                        },
                         onTap = {
                             if (activeSheet != PlayerSheetType.NONE) {
                                 activeSheet = PlayerSheetType.NONE
@@ -448,6 +485,38 @@ fun PlayerScreen(
                     )
                 }
         )
+
+        // 1b. Hold-for-2x Speed Pill
+        AnimatedVisibility(
+            visible = isHoldingFastForward,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(140)),
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 24.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(Color.Black.copy(alpha = 0.72f))
+                    .border(1.dp, ErumiPrimary.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.FastForward,
+                    contentDescription = null,
+                    tint = ErumiPrimary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Text(
+                    text = "2x Speed",
+                    color = ErumiPrimaryText,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                )
+            }
+        }
 
         // 2. Buffering Spinner
         if (state.isBuffering && state.error == null) {
@@ -533,8 +602,15 @@ fun PlayerScreen(
             }
         }
 
-        // 5. Volume HUD
-        if (showVolumeHud) {
+        // 5. Volume HUD (AnimatedVisibility allows exit animation to play cleanly)
+        AnimatedVisibility(
+            visible = showVolumeHud,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 32.dp)
+        ) {
             PlayerHudPill(
                 icon = when {
                     volumeLevel > 0.66f -> Icons.AutoMirrored.Filled.VolumeUp
@@ -542,18 +618,22 @@ fun PlayerScreen(
                     else -> Icons.AutoMirrored.Filled.VolumeOff
                 },
                 fraction = volumeLevel,
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 32.dp)
-                    .graphicsLayer {
-                        scaleX = volumeScale
-                        scaleY = volumeScale
-                    }
+                modifier = Modifier.graphicsLayer {
+                    scaleX = volumeScale
+                    scaleY = volumeScale
+                }
             )
         }
 
         // 6. Brightness HUD
-        if (showBrightnessHud) {
+        AnimatedVisibility(
+            visible = showBrightnessHud,
+            enter = fadeIn(tween(120)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .padding(start = 32.dp)
+        ) {
             PlayerHudPill(
                 icon = when {
                     brightnessLevel > 0.66f -> Icons.Default.Brightness7
@@ -561,13 +641,10 @@ fun PlayerScreen(
                     else -> Icons.Default.Brightness1
                 },
                 fraction = brightnessLevel,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = 32.dp)
-                    .graphicsLayer {
-                        scaleX = brightnessScale
-                        scaleY = brightnessScale
-                    }
+                modifier = Modifier.graphicsLayer {
+                    scaleX = brightnessScale
+                    scaleY = brightnessScale
+                }
             )
         }
 
@@ -578,12 +655,12 @@ fun PlayerScreen(
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 100.dp)
                     .clip(RoundedCornerShape(24.dp))
-                    .background(ErumiElevatedSurface.copy(alpha = 0.92f))
-                    .border(1.dp, ErumiPrimary.copy(alpha = 0.4f), RoundedCornerShape(24.dp))
-                    .padding(horizontal = 24.dp, vertical = 12.dp)
+                    .background(ErumiElevatedSurface.copy(alpha = 0.94f))
+                    .border(1.dp, ErumiPrimary.copy(alpha = 0.45f), RoundedCornerShape(24.dp))
+                    .padding(horizontal = 20.dp, vertical = 10.dp)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text("Next episode in", color = Color.White, style = MaterialTheme.typography.bodyMedium)
@@ -592,6 +669,21 @@ fun PlayerScreen(
                         color = ErumiPrimary,
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
+                    Button(
+                        onClick = {
+                            autoPlayCountdown = null
+                            viewModel.playNextEpisode()
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary),
+                        shape = RoundedCornerShape(16.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = "Play Now",
+                            color = ErumiBackground,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
                     IconButton(
                         onClick = {
                             autoPlayCountdown = null
@@ -605,12 +697,13 @@ fun PlayerScreen(
             }
         }
 
-        // 8. Skip Intro Button (suppressed while locked)
+        // 8. Skip Intro Button (suppressed while locked; clears controls bar when visible)
         if (state.showSkipIntro && !isLocked && !state.isBuffering && state.error == null) {
+            val skipBottomPadding = if (isControlsVisible) 108.dp else 32.dp
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(bottom = 84.dp, end = 24.dp)
+                    .padding(bottom = skipBottomPadding, end = 24.dp)
             ) {
                 Button(
                     onClick = { viewModel.skipIntro() },
@@ -741,11 +834,37 @@ fun PlayerScreen(
                         }
 
                         TextButton(onClick = { activeSheet = PlayerSheetType.SPEED }) {
-                            Text(text = "${state.playbackSpeed}x", color = ErumiPrimaryText, fontWeight = FontWeight.Bold)
+                            val speedLabel = if (state.playbackSpeed % 1f == 0f) {
+                                "${state.playbackSpeed.toInt()}x"
+                            } else {
+                                "${state.playbackSpeed}x"
+                            }
+                            Text(text = speedLabel, color = ErumiPrimaryText, fontWeight = FontWeight.Bold)
                         }
 
                         TextButton(onClick = { activeSheet = PlayerSheetType.ASPECT }) {
                             Text(text = ASPECT_LABELS[aspectModeIndex], color = ErumiPrimaryText, fontWeight = FontWeight.Bold)
+                        }
+
+                        if (activity != null) {
+                            IconButton(
+                                onClick = {
+                                    runCatching {
+                                        val params = android.app.PictureInPictureParams.Builder()
+                                            .setAspectRatio(android.util.Rational(16, 9))
+                                            .build()
+                                        isControlsVisible = false
+                                        activity.enterPictureInPictureMode(params)
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.PictureInPictureAlt,
+                                    contentDescription = "Picture in Picture",
+                                    tint = ErumiPrimaryText
+                                )
+                            }
                         }
 
                         IconButton(
@@ -834,6 +953,7 @@ fun PlayerScreen(
                 // Isolated Bottom Timeline Bar (only this recomposes at 5 Hz!)
                 PlayerTimelineBar(
                     playbackPositionFlow = viewModel.playbackPositionMs,
+                    bufferedPositionFlow = viewModel.bufferedPositionMs,
                     durationMs = state.durationMs,
                     onSeekTo = viewModel::seekTo,
                     onDraggingChange = { isDraggingSlider = it },
@@ -916,12 +1036,14 @@ fun PlayerScreen(
 @Composable
 private fun PlayerTimelineBar(
     playbackPositionFlow: StateFlow<Long>,
+    bufferedPositionFlow: StateFlow<Long>,
     durationMs: Long,
     onSeekTo: (Long) -> Unit,
     onDraggingChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val currentPositionMs by playbackPositionFlow.collectAsState()
+    val bufferedPositionMs by bufferedPositionFlow.collectAsState()
     var isDragging by remember { mutableStateOf(false) }
     var dragPosition by remember { mutableFloatStateOf(0f) }
 
@@ -947,29 +1069,51 @@ private fun PlayerTimelineBar(
         } else {
             currentPositionMs.toFloat().coerceIn(0f, maxDuration)
         }
+        val bufferedFraction = (bufferedPositionMs.toFloat() / maxDuration).coerceIn(0f, 1f)
 
-        Slider(
-            value = sliderValue,
-            onValueChange = {
-                if (!isDragging) {
-                    isDragging = true
-                    onDraggingChange(true)
-                }
-                dragPosition = it
-            },
-            onValueChangeFinished = {
-                onSeekTo(dragPosition.toLong())
-                isDragging = false
-                onDraggingChange(false)
-            },
-            valueRange = 0f..maxDuration,
-            colors = SliderDefaults.colors(
-                thumbColor = ErumiPrimary,
-                activeTrackColor = ErumiPrimary,
-                inactiveTrackColor = ErumiBorder
-            ),
-            modifier = Modifier.fillMaxWidth()
-        )
+        Box(
+            modifier = Modifier.fillMaxWidth(),
+            contentAlignment = Alignment.CenterStart
+        ) {
+            // Buffered range track underneath the seekbar
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp)
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(ErumiBorder)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(bufferedFraction)
+                        .height(4.dp)
+                        .background(ErumiSecondaryText.copy(alpha = 0.45f))
+                )
+            }
+            Slider(
+                value = sliderValue,
+                onValueChange = {
+                    if (!isDragging) {
+                        isDragging = true
+                        onDraggingChange(true)
+                    }
+                    dragPosition = it
+                },
+                onValueChangeFinished = {
+                    onSeekTo(dragPosition.toLong())
+                    isDragging = false
+                    onDraggingChange(false)
+                },
+                valueRange = 0f..maxDuration,
+                colors = SliderDefaults.colors(
+                    thumbColor = ErumiPrimary,
+                    activeTrackColor = ErumiPrimary,
+                    inactiveTrackColor = Color.Transparent
+                ),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
     }
 }
 

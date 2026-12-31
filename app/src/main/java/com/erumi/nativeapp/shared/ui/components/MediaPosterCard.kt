@@ -123,8 +123,8 @@ fun MediaPosterCard(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.72f)),
-                                startY = 150f
+                                0.45f to Color.Transparent,
+                                1f to Color.Black.copy(alpha = 0.72f)
                             )
                         )
                 )

@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -199,6 +201,7 @@ fun MangaSearchScreen(
     val gridState = rememberLazyGridState()
     val currentState by rememberUpdatedState(state)
     val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     LaunchedEffect(Unit) {
         if (state.query.isEmpty()) {
@@ -254,7 +257,10 @@ fun MangaSearchScreen(
             query = state.query,
             onQueryChange = viewModel::onQueryChange,
             placeholder = "Search manhua, manhwa, manga by title...",
-            onSearch = { viewModel.searchNow() },
+            onSearch = {
+                keyboardController?.hide()
+                viewModel.searchNow()
+            },
             modifier = Modifier.focusRequester(searchFocusRequester)
         )
 
@@ -325,7 +331,13 @@ fun MangaSearchScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 16.dp)
+                    ) {
                         state.history.forEach { query ->
                             Row(
                                 modifier = Modifier

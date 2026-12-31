@@ -31,8 +31,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.firstOrNull
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -89,6 +91,9 @@ class PlayerViewModel(
     private val _playbackPositionMs = MutableStateFlow(resumeTimeMs.coerceAtLeast(0L))
     val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
 
+    private val _bufferedPositionMs = MutableStateFlow(0L)
+    val bufferedPositionMs: StateFlow<Long> = _bufferedPositionMs.asStateFlow()
+
     private val initialEpisodeNumberForResume: Int = initialEpisodeNumber
 
     var exoPlayer: ExoPlayer? = null
@@ -120,11 +125,23 @@ class PlayerViewModel(
                 }
                 exoPlayer?.let { player ->
                     val disableText = userSettings.defaultSubtitleLang.equals("off", ignoreCase = true)
+                    val maxVideoHeight = when (userSettings.preferredQuality.lowercase()) {
+                        "1080p", "fhd" -> 1080
+                        "720p", "hd" -> 720
+                        "480p", "sd" -> 480
+                        "360p" -> 360
+                        else -> Int.MAX_VALUE
+                    }
                     player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
                         .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, disableText)
                         .apply {
                             if (!disableText) {
                                 setPreferredTextLanguage(userSettings.defaultSubtitleLang)
+                            }
+                            if (maxVideoHeight < Int.MAX_VALUE) {
+                                setMaxVideoSize(Int.MAX_VALUE, maxVideoHeight)
+                            } else {
+                                clearVideoSizeConstraints()
                             }
                         }
                         .build()
@@ -160,13 +177,16 @@ class PlayerViewModel(
 
     private fun observeDownloads() {
         viewModelScope.launch {
-            libraryRepo.downloadsFlow.collect { list ->
-                val curEp = _uiState.value.currentEpisodeNumber
-                val cur = list.firstOrNull {
+            kotlinx.coroutines.flow.combine(
+                libraryRepo.downloadsFlow,
+                _uiState.map { it.currentEpisodeNumber }.distinctUntilChanged()
+            ) { list, curEp ->
+                list.firstOrNull {
                     it.id == "${resolvedAnimeId}_$curEp" ||
                         (it.animeTitle.equals(animeTitle, ignoreCase = true) && it.episodeNumber == curEp)
-                }
-                _uiState.update { it.copy(downloadStatus = cur?.status) }
+                }?.status
+            }.collect { status ->
+                _uiState.update { it.copy(downloadStatus = status) }
             }
         }
     }
@@ -296,9 +316,13 @@ class PlayerViewModel(
                                 }
                             }
                             val active = updatedMerged.firstOrNull { it.isSelected }
+                            val prefLang = current.selectedSubtitleLang
+                            val langMatch = if (!prefLang.isNullOrBlank() && !prefLang.equals("off", ignoreCase = true)) {
+                                updatedMerged.firstOrNull { it.language.equals(prefLang, ignoreCase = true) }
+                            } else null
                             val finalSelectedId = active?.id
                                 ?: updatedMerged.firstOrNull { it.id == current.selectedSubtitleId }?.id
-                                ?: updatedMerged.firstOrNull()?.id
+                                ?: langMatch?.id
                                 ?: "off"
                             val finalMerged = updatedMerged.map { sub ->
                                 sub.copy(isSelected = sub.id == finalSelectedId)
@@ -385,7 +409,12 @@ class PlayerViewModel(
                 ?: (animeId?.let { libraryRepo.getDownloadById("${it}_$episodeNumber") })
                 ?: libraryRepo.getDownloadById("${resolvedAnimeId}_$episodeNumber")
 
-            val stream = if (downloaded != null && downloaded.status == DownloadStatus.COMPLETED && downloaded.streamUrl.isNotBlank()) {
+            val useOfflineForAudio = downloaded != null &&
+                downloaded.status == DownloadStatus.COMPLETED &&
+                downloaded.streamUrl.isNotBlank() &&
+                audioPref.equals(userSettings.defaultAudio, ignoreCase = true)
+
+            val stream = if (useOfflineForAudio && downloaded != null) {
                 StreamSource(
                     provider = "OfflineCache",
                     url = downloaded.streamUrl,
@@ -396,13 +425,25 @@ class PlayerViewModel(
                     subtitles = downloaded.subtitles
                 )
             } else {
-                try {
+                val online = try {
                     animeRepo.resolveStream(animeTitle, episodeNumber, audioPref)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
                     null
                 }
+                // Fall back to completed offline copy if online resolution fails
+                online ?: if (downloaded != null && downloaded.status == DownloadStatus.COMPLETED && downloaded.streamUrl.isNotBlank()) {
+                    StreamSource(
+                        provider = "OfflineCache",
+                        url = downloaded.streamUrl,
+                        quality = "Offline",
+                        audio = userSettings.defaultAudio,
+                        isHls = downloaded.streamUrl.contains(".m3u8", ignoreCase = true),
+                        referer = ErumiDataSourceFactory.defaultRefererFor(downloaded.streamUrl),
+                        subtitles = downloaded.subtitles
+                    )
+                } else null
             }
 
             if (stream == null) {
@@ -499,7 +540,9 @@ class PlayerViewModel(
                 if (player != null && player.isPlaying) {
                     val pos = player.currentPosition.coerceAtLeast(0L)
                     val dur = player.duration.coerceAtLeast(0L)
+                    val buf = player.bufferedPosition.coerceAtLeast(0L)
                     _playbackPositionMs.value = pos
+                    _bufferedPositionMs.value = buf
 
                     val skipEndMs = (userSettings.skipIntroSeconds * 1000L).coerceIn(10_000L, 180_000L) + 5_000L
                     val showIntro = userSettings.skipIntro && !hasSkippedIntroForEpisode && (pos in 5_000..skipEndMs)
@@ -711,24 +754,39 @@ class PlayerViewModel(
 
     fun playNextEpisode() {
         val cur = _uiState.value
-        val maxEp = cur.totalEpisodes.coerceAtLeast(cur.episodes.maxOfOrNull { it.episodeNumber } ?: cur.currentEpisodeNumber)
-        if (cur.currentEpisodeNumber >= maxEp) return
+        val sorted = cur.episodes.sortedBy { it.episodeNumber }
+        val idx = sorted.indexOfFirst { it.episodeNumber == cur.currentEpisodeNumber }
+        val nextEp = when {
+            idx >= 0 -> sorted.getOrNull(idx + 1)?.episodeNumber
+            cur.currentEpisodeNumber < cur.totalEpisodes -> cur.currentEpisodeNumber + 1
+            else -> null
+        } ?: return
         persistProgressNow()
         ensurePlayerInitialized()
-        loadEpisodesAndStream(cur.currentEpisodeNumber + 1)
+        loadEpisodesAndStream(nextEp)
     }
 
     fun playPrevEpisode() {
+        val cur = _uiState.value
+        val sorted = cur.episodes.sortedBy { it.episodeNumber }
+        val idx = sorted.indexOfFirst { it.episodeNumber == cur.currentEpisodeNumber }
+        val prevEp = when {
+            idx > 0 -> sorted[idx - 1].episodeNumber
+            idx < 0 && cur.currentEpisodeNumber > 1 -> cur.currentEpisodeNumber - 1
+            else -> null
+        } ?: return
         persistProgressNow()
         ensurePlayerInitialized()
-        val prevEp = (_uiState.value.currentEpisodeNumber - 1).coerceAtLeast(1)
         loadEpisodesAndStream(prevEp)
     }
 
     private fun handleAutoNext() {
         if (!userSettings.autoNextEpisode) return
-        val cur = _uiState.value.currentEpisodeNumber
-        if (cur < _uiState.value.totalEpisodes) {
+        val cur = _uiState.value
+        val sorted = cur.episodes.sortedBy { it.episodeNumber }
+        val idx = sorted.indexOfFirst { it.episodeNumber == cur.currentEpisodeNumber }
+        val hasNext = if (idx >= 0) idx < sorted.lastIndex else cur.currentEpisodeNumber < cur.totalEpisodes
+        if (hasNext) {
             _uiState.update { it.copy(showAutoPlayCountdown = true) }
         }
     }

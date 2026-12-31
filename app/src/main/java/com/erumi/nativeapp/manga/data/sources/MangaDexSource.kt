@@ -422,7 +422,7 @@ class MangaDexSource(
             "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
             "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life",
             "Sports", "Supernatural", "Thriller", "Isekai", "Historical",
-            "Martial Arts", "School Life"
+            "Martial Arts"
         )
 
         private val GENRE_TO_TAG_ID = mapOf(

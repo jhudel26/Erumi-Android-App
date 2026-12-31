@@ -32,13 +32,8 @@ fun ErumiSplashScreen(
     onFinished: () -> Unit
 ) {
     var minTimeElapsed by remember { mutableStateOf(false) }
+    var timedOut by remember { mutableStateOf(false) }
     var finished by remember { mutableStateOf(false) }
-
-    val alpha by animateFloatAsState(
-        targetValue = if (ready && minTimeElapsed) 0f else 1f,
-        animationSpec = tween(360),
-        label = "splashFade"
-    )
 
     fun finishOnce() {
         if (!finished) {
@@ -47,23 +42,34 @@ fun ErumiSplashScreen(
         }
     }
 
+    val shouldExit = (ready && minTimeElapsed) || timedOut
+    val alpha by animateFloatAsState(
+        targetValue = if (shouldExit) 0f else 1f,
+        animationSpec = tween(260),
+        finishedListener = { finalAlpha ->
+            if (shouldExit && finalAlpha <= 0.01f) {
+                finishOnce()
+            }
+        },
+        label = "splashFade"
+    )
+
     LaunchedEffect(Unit) {
-        delay(500)
+        delay(260)
         minTimeElapsed = true
     }
 
-    LaunchedEffect(ready, minTimeElapsed) {
-        if (ready && minTimeElapsed) {
-            delay(380)
-            finishOnce()
-        }
+    // Safety timeout so splash never traps the user if initialization stalls
+    LaunchedEffect(Unit) {
+        delay(3_000)
+        timedOut = true
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(ErumiBackground)
-            .alpha(alpha.coerceAtLeast(0.01f))
+            .alpha(alpha)
     ) {
         Image(
             painter = painterResource(R.drawable.erumi_splash),
@@ -87,7 +93,8 @@ fun ErumiSplashScreen(
         Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 64.dp),
+                .navigationBarsPadding()
+                .padding(bottom = 48.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Image(

@@ -11,6 +11,7 @@ class MangaSourceManager(
         ManganatoSource(),
         AsuraScansSource(),
         FlameComicsSource(),
+        MangaDexSource(),
         ManhuaScanSource(),
         ElfToonSource()
     )
@@ -62,6 +63,7 @@ class MangaSourceManager(
         AsuraScansSource.ID -> 5
         FlameComicsSource.ID -> 5  // High priority: dedicated high-quality cultivation/martial arts source
         ManhuaPlusSource.ID -> 4
+        MangaDexSource.ID -> 4
         ManganatoSource.ID -> 3
         ManhuaScanSource.ID -> 2
         else -> 0
@@ -88,6 +90,7 @@ class MangaSourceManager(
                     FlameComicsSource.ID -> "flamecomics" in host || "flamescans" in host
                     ManhuaScanSource.ID -> "manhuascan" in host || "manhuaus" in host
                     ManhuaPlusSource.ID -> "manhuaplus" in host
+                    MangaDexSource.ID -> "mangadex" in host
                     ElfToonSource.ID -> "elftoon" in host
                     else -> false
                 }

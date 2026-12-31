@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -341,8 +342,10 @@ fun HistoryScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = if (onBackClick != null) 28.dp else 104.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(items = combinedItems, key = { it.uniqueKey }) { item ->
@@ -371,11 +374,16 @@ fun HistoryScreen(
             textContentColor = ErumiSecondaryText,
             title = { Text("Clear History", style = MaterialTheme.typography.titleMedium) },
             text = {
+                val baseMsg = when (filterMode) {
+                    HistoryMediaFilter.ALL -> "Clear both watch history and reading history across all titles?"
+                    HistoryMediaFilter.ANIME -> "Clear all anime watch history?"
+                    HistoryMediaFilter.MANHUA -> "Clear all manhua reading history?"
+                }
                 Text(
-                    when (filterMode) {
-                        HistoryMediaFilter.ALL -> "Clear both watch history and reading history across all titles?"
-                        HistoryMediaFilter.ANIME -> "Clear all anime watch history?"
-                        HistoryMediaFilter.MANHUA -> "Clear all manhua reading history?"
+                    if (searchQuery.isNotBlank()) {
+                        "$baseMsg\n\nNote: This clears all entries for this tab, not just your current search filter."
+                    } else {
+                        baseMsg
                     }
                 )
             },

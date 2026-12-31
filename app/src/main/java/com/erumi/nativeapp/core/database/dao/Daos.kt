@@ -111,6 +111,9 @@ interface DownloadDao {
     @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloadedBytes, totalBytes = :totalBytes WHERE id = :id")
     suspend fun updateProgress(id: String, status: com.erumi.nativeapp.domain.model.DownloadStatus, progress: Int, downloadedBytes: Long, totalBytes: Long)
 
+    @Query("UPDATE downloads SET status = :status, progress = :progress, downloadedBytes = :downloadedBytes, totalBytes = :totalBytes, error = :error WHERE id = :id")
+    suspend fun updateProgressWithError(id: String, status: com.erumi.nativeapp.domain.model.DownloadStatus, progress: Int, downloadedBytes: Long, totalBytes: Long, error: String?)
+
     @Query("UPDATE downloads SET status = :status WHERE id = :id")
     suspend fun updateStatus(id: String, status: com.erumi.nativeapp.domain.model.DownloadStatus)
 }

@@ -224,12 +224,10 @@ fun HomeScreen(
                         if (combinedContinue.isNotEmpty()) {
                             item(key = "home_continue") {
                                 Column {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        SectionHeader(
-                                            title = "Continue Watching & Reading",
-                                            onSeeAllClick = onHistoryClick
-                                        )
-                                    }
+                                    SectionHeader(
+                                        title = "Continue Watching & Reading",
+                                        onSeeAllClick = onHistoryClick
+                                    )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),

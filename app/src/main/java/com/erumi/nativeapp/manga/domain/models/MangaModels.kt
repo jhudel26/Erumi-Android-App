@@ -184,7 +184,9 @@ data class MangaReaderSettings(
     val imageScale: MangaImageScale = MangaImageScale.FIT_WIDTH,
     val fullscreen: Boolean = true,
     val autoSaveProgress: Boolean = true,
-    val autoScrollIntervalSec: Int = DEFAULT_AUTO_SCROLL_SECONDS
+    val autoScrollIntervalSec: Int = DEFAULT_AUTO_SCROLL_SECONDS,
+    val keepScreenOn: Boolean = false,
+    val dimmerAlpha: Float = 0f
 )
 
 data class MangaDownloadSettings(

@@ -69,8 +69,10 @@ class DesktopSyncManager(
         ) {
             return@runCatching false
         }
-        val addr = runCatching { InetAddress.getByName(host) }.getOrNull() ?: return@runCatching true
-        if (addr.isLinkLocalAddress || addr.isAnyLocalAddress || addr.isMulticastAddress) {
+        val addresses = runCatching { InetAddress.getAllByName(host) }.getOrNull()
+            ?.takeIf { it.isNotEmpty() }
+            ?: return@runCatching false
+        if (addresses.any { it.isLinkLocalAddress || it.isAnyLocalAddress || it.isMulticastAddress }) {
             return@runCatching false
         }
         true

@@ -163,8 +163,10 @@ class MangaDownloadWorker(
             )
             return Result.success()
         } catch (e: CancellationException) {
-            runCatching {
-                markCancelled(downloadId, maxWrittenProgress, dir.absolutePath)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
+                runCatching {
+                    markCancelled(downloadId, maxWrittenProgress, dir.absolutePath)
+                }
             }
             throw e
         }

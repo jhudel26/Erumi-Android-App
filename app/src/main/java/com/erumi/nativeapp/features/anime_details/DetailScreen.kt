@@ -406,8 +406,19 @@ fun DetailScreen(
                                         }
                                     }
                                     Surface(color = ErumiElevatedSurface, shape = RoundedCornerShape(4.dp)) {
+                                        val friendlyStatus = when ((anime.status ?: "RELEASING").uppercase()) {
+                                            "RELEASING" -> "Airing"
+                                            "FINISHED" -> "Completed"
+                                            "NOT_YET_RELEASED", "UPCOMING" -> "Upcoming"
+                                            "CANCELLED" -> "Cancelled"
+                                            "HIATUS" -> "On Hiatus"
+                                            else -> (anime.status ?: "Airing")
+                                                .replace('_', ' ')
+                                                .lowercase()
+                                                .replaceFirstChar { it.titlecase() }
+                                        }
                                         Text(
-                                            text = anime.status ?: "RELEASING",
+                                            text = friendlyStatus,
                                             style = MaterialTheme.typography.labelSmall.copy(color = ErumiSecondary),
                                             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                                         )
@@ -424,9 +435,10 @@ fun DetailScreen(
                     Column(modifier = Modifier.padding(horizontal = 16.dp)) {
 
                         // Play Action Button
-                        val targetEp = state.lastWatchedEpisode ?: 1
+                        val firstAvailableEp = state.episodes.minOfOrNull { it.episodeNumber } ?: 1
+                        val targetEp = state.lastWatchedEpisode ?: firstAvailableEp
                         val resumeMs = state.lastWatchedPositionMs
-                        val buttonText = if (state.lastWatchedEpisode != null) "Resume Ep $targetEp" else "Play Episode 1"
+                        val buttonText = if (state.lastWatchedEpisode != null) "Resume Ep $targetEp" else "Play Episode $firstAvailableEp"
 
                         Button(
                             // Always play with the user-selected title (nav param), never a

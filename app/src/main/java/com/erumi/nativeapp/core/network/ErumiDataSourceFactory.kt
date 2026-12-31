@@ -13,7 +13,7 @@ class ErumiDataSourceFactory(
     private val customHeaders: Map<String, String> = emptyMap()
 ) : DataSource.Factory {
 
-    private val client = ApiClient.okHttpClient.newBuilder()
+    private val client = ApiClient.mediaOkHttpClient.newBuilder()
         .addInterceptor { chain ->
             val original = chain.request()
             val url = original.url.toString()

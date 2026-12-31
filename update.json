@@ -1,16 +1,18 @@
 {
-  "versionCode": 15,
-  "versionName": "2.1.0",
-  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.1.0.apk",
-  "sha256": "c5e6cd6275db887feded69f90c99613597555ca681eaa9d452e2f50eebd6bd9e",
+  "versionCode": 17,
+  "versionName": "2.2.0",
+  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.2.0.apk",
+  "sha256": "14d1e935b6a2c37bd718039e13fc0a288fb02a741337a6205d5f11dada0842f9",
   "mandatory": false,
   "minimumSupportedVersion": 5,
   "releaseNotes": [
-    "Added per-page Auto-Scroll in Manhua/Manga reader with customizable page delay (5s default, 2s-60s adjustable)",
-    "Improved anime & manhua title matching accuracy to prevent wrong-series playback on long titles",
-    "Enabled tab state persistence across navigation and eliminated duplicate chapter/stream scrapes",
-    "Faster Downloads & Reader performance with reduced disk scans, off-main grouping, and instant subtitle switching"
+    "Added in-reader Chapter Picker (with search, sort, read & offline badges) so you can switch chapters without backing out",
+    "Added one-tap in-app APK updater with live progress, SHA-256 & signing certificate verification, permission resume, and browser fallback",
+    "Added Anime Player Picture-in-Picture (PiP), hold-for-2x speed, buffered seekbar track, live quality cap, and Play Now countdown",
+    "Upgraded Manhua Reader with page scrubber slider, instant tap zones, pinch-to-zoom, page preloading, failed-image retry, dimmer, and Keep Screen On",
+    "Fixed Manganato full chapter pagination, upgraded Flame Comics catalog caching/filtering/paging, and registered MangaDex source",
+    "Fixed critical download, playback, sorting, cold-launch theme flash, and bottom navigation bar clearance bugs"
   ],
-  "publishedAt": "2026-12-16T16:45:00Z",
-  "fileSizeBytes": 13293482
+  "publishedAt": "2026-12-31T18:37:44Z",
+  "fileSizeBytes": 13896529
 }

@@ -156,6 +156,27 @@ sealed class UpdateUiState {
         val isMandatory: Boolean,
         val isUnsupportedVersion: Boolean
     ) : UpdateUiState()
+    data class Downloading(
+        val manifest: UpdateManifest,
+        val percent: Int,
+        val downloadedBytes: Long,
+        val totalBytes: Long,
+        val isMandatory: Boolean
+    ) : UpdateUiState()
+    data class Verifying(
+        val manifest: UpdateManifest,
+        val isMandatory: Boolean
+    ) : UpdateUiState()
+    data class PermissionRequired(
+        val manifest: UpdateManifest,
+        val apkFile: java.io.File,
+        val isMandatory: Boolean
+    ) : UpdateUiState()
+    data class ReadyToInstall(
+        val manifest: UpdateManifest,
+        val apkFile: java.io.File,
+        val isMandatory: Boolean
+    ) : UpdateUiState()
     data class Error(
         val message: String,
         val isMandatory: Boolean,

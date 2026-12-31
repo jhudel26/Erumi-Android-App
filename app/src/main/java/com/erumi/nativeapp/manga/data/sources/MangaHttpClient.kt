@@ -34,6 +34,7 @@ object MangaHttpClient {
             host == "manhuascan.us" || host.endsWith(".manhuascan.us") -> "https://manhuascan.us/"
             "manhuascan" in host || "manhuaus" in host -> "https://manhuascan.io/"
             "elftoon" in host -> "https://elftoon.net/"
+            "mangadex" in host -> "https://mangadex.org/"
             else -> null
         }
     }

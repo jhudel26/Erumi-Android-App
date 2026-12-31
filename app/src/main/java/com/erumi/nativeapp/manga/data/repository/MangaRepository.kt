@@ -41,11 +41,16 @@ class MangaRepository(
     private val pendingReadUrlsProvider: (suspend (String) -> Set<String>)? = null
 ) {
     private val db = MangaDatabase.getInstance(context)
-    private val prefetchedChaptersCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MangaChapter>>>()
+    private val prefetchedChaptersCache = object : LinkedHashMap<String, Pair<Long, List<MangaChapter>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<MangaChapter>>>?): Boolean {
+            return size > MAX_PREFETCHED_CACHE_ENTRIES
+        }
+    }.let { java.util.Collections.synchronizedMap(it) }
 
     private companion object {
         const val SOURCE_TIMEOUT_MS = 6_000L
         const val PREFETCHED_CHAPTERS_TTL_MS = 2 * 60 * 1000L
+        const val MAX_PREFETCHED_CACHE_ENTRIES = 24
     }
 
     suspend fun activeSourceId(): String = preferences.activeSourceId.first()
@@ -321,7 +326,7 @@ class MangaRepository(
                     chapters = mapped,
                     preferredSourceId = targetSource.info.id
                 ).sortedWith(
-                    compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: Float.MIN_VALUE }
+                    compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: -Float.MAX_VALUE }
                         .thenByDescending { it.name }
                 )
 
@@ -365,7 +370,7 @@ class MangaRepository(
                         chapters = mapped,
                         preferredSourceId = targetSource.info.id
                     ).sortedWith(
-                        compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: Float.MIN_VALUE }
+                        compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: -Float.MAX_VALUE }
                             .thenByDescending { it.name }
                     )
                     MangaResult.Success(deduped)
@@ -409,7 +414,7 @@ class MangaRepository(
         }
         return deduplicateMangaChapters(mapped)
             .sortedWith(
-                compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: Float.MIN_VALUE }
+                compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: -Float.MAX_VALUE }
                     .thenByDescending { it.uploadedAt ?: 0L }
             )
     }
@@ -428,7 +433,7 @@ class MangaRepository(
         if (download != null && download.status == "COMPLETED" && download.localDir != null) {
             val dir = java.io.File(download.localDir)
             if (dir.exists()) {
-                val localFiles = dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") }
+                val localFiles = dir.listFiles { f -> f.isFile && f.length() > 0L && !f.name.endsWith(".tmp") }
                 if (!localFiles.isNullOrEmpty()) {
                     return MangaResult.Success(
                         localFiles.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: 0 }
@@ -712,9 +717,13 @@ class MangaRepository(
                 updatedAt = progress.updatedAt
             )
         )
-        db.chapterDao().markRead(progress.chapterId)
-        if (progress.chapterUrl.isNotBlank()) {
-            db.chapterDao().markReadByUrl(progress.chapterUrl.trim().substringBefore('#'))
+        val isChapterCompleted = progress.percentage >= 80f ||
+            (progress.pageCount > 0 && progress.pageIndex >= progress.pageCount - 1)
+        if (isChapterCompleted) {
+            db.chapterDao().markRead(progress.chapterId)
+            if (progress.chapterUrl.isNotBlank()) {
+                db.chapterDao().markReadByUrl(progress.chapterUrl.trim().substringBefore('#'))
+            }
         }
         db.historyDao().upsert(
             MangaHistoryEntity(

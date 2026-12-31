@@ -23,6 +23,23 @@ object ApiClient {
         "$scheme://$host$portPart"
     }.getOrNull()
 
+    /**
+     * Lightweight client for ExoPlayer / HLS segment streaming.
+     * Shares connection pool & dispatcher without blocking Thread.sleep retry loops.
+     */
+    val mediaOkHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .dispatcher(SharedHttpPool.dispatcher)
+            .connectionPool(SharedHttpPool.connectionPool)
+            .connectTimeout(20, TimeUnit.SECONDS)
+            .readTimeout(30, TimeUnit.SECONDS)
+            .writeTimeout(20, TimeUnit.SECONDS)
+            .followRedirects(true)
+            .followSslRedirects(true)
+            .retryOnConnectionFailure(true)
+            .build()
+    }
+
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .dispatcher(SharedHttpPool.dispatcher)

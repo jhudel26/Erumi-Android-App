@@ -1,6 +1,7 @@
 package com.erumi.nativeapp.core.updater
 
 import android.content.Context
+import android.content.Intent
 import android.util.Log
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -14,8 +15,9 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Lifecycle-aware coordinator for checking updates from Cloudflare R2
- * and handing off verified release downloads to the system browser.
+ * Lifecycle-aware coordinator for checking updates from Cloudflare R2,
+ * downloading & cryptographically verifying APKs in-app, and launching
+ * Android's native PackageInstaller UI in one tap (with browser fallback).
  */
 class UpdateManager private constructor(context: Context) {
 
@@ -24,23 +26,30 @@ class UpdateManager private constructor(context: Context) {
 
     private val preferences = UpdatePreferences(appContext)
     private val checker = UpdateChecker(appContext)
+    private val downloader = ApkDownloader(appContext)
+    private val verifier = ApkVerifier(appContext)
+    private val installer = ApkInstaller(appContext)
 
     private val _uiState = MutableStateFlow<UpdateUiState>(UpdateUiState.Idle)
     val uiState: StateFlow<UpdateUiState> = _uiState.asStateFlow()
 
     private val jobLock = Any()
     private var checkJob: Job? = null
+    private var downloadJob: Job? = null
     private var activeCheckIsForced: Boolean = false
     @Volatile private var hasCheckedThisSession: Boolean = false
-    @Volatile private var legacyCleanupDone: Boolean = false
+    @Volatile private var startupCleanupDone: Boolean = false
+
+    fun createUnknownSourcesSettingsIntent(): Intent =
+        installer.createUnknownSourcesSettingsIntent()
 
     /**
      * Checks for updates if [force] is true, on the first check of the app session,
      * or if the last successful check is older than [UpdateConfig.CHECK_INTERVAL_MS].
-     * Safe to call on startup and foreground resume.
      */
     fun checkForUpdates(force: Boolean = false) {
         synchronized(jobLock) {
+            if (downloadJob?.isActive == true) return
             if (checkJob?.isActive == true) {
                 if (force && !activeCheckIsForced) {
                     checkJob?.cancel()
@@ -56,16 +65,15 @@ class UpdateManager private constructor(context: Context) {
                 val (installedCode, installedName, snapshot) = withContext(Dispatchers.IO) {
                     val version = checker.getInstalledVersion()
                     val snap = preferences.getSnapshot()
-                    if (!legacyCleanupDone) {
-                        // Clean up any leftover in-app update APKs from older releases.
-                        val legacyUpdatesDir = File(appContext.filesDir, UpdateConfig.UPDATES_DIR_NAME)
-                        if (legacyUpdatesDir.exists()) {
-                            runCatching { legacyUpdatesDir.deleteRecursively() }
-                        }
-                        if (snap.pendingVersionCode > 0 || !snap.pendingApkPath.isNullOrBlank()) {
+                    if (!startupCleanupDone) {
+                        // Clean up already-installed or obsolete APK files only
+                        if (snap.pendingVersionCode > 0 && snap.pendingVersionCode <= version.first) {
+                            downloader.cleanupOtherVersions(keepVersionCode = null)
                             preferences.clearPendingApk()
+                        } else if (snap.pendingVersionCode > 0) {
+                            downloader.cleanupOtherVersions(keepVersionCode = snap.pendingVersionCode)
                         }
-                        legacyCleanupDone = true
+                        startupCleanupDone = true
                     }
                     Triple(version.first, version.second, snap)
                 }
@@ -94,10 +102,11 @@ class UpdateManager private constructor(context: Context) {
                         hasCheckedThisSession = true
                         preferences.recordSuccessfulCheck()
 
-                        // Skip optional prompt if user tapped "Remind Me Later" for this version
-                        if (!force && !result.isMandatory &&
-                            snapshot.dismissedVersionCode == result.manifest.versionCode
-                        ) {
+                        // Skip optional prompt if user tapped "Remind Me Later" within the last 7 days
+                        val snoozeActive = snapshot.dismissedVersionCode == result.manifest.versionCode &&
+                            (snapshot.dismissedAtMs == 0L ||
+                                (System.currentTimeMillis() - snapshot.dismissedAtMs) < SNOOZE_DURATION_MS)
+                        if (!force && !result.isMandatory && snoozeActive) {
                             return@launch
                         }
 
@@ -131,6 +140,140 @@ class UpdateManager private constructor(context: Context) {
         }
     }
 
+    /**
+     * One-tap in-app flow: downloads the APK with live progress, verifies SHA-256 +
+     * package ID + signing certificate, and launches Android's PackageInstaller UI.
+     */
+    fun startInAppUpdate(manifest: UpdateManifest, isMandatory: Boolean) {
+        synchronized(jobLock) {
+            if (downloadJob?.isActive == true) return
+            downloadJob = scope.launch {
+                val expectedSize = manifest.fileSizeBytes ?: -1L
+                _uiState.value = UpdateUiState.Downloading(
+                    manifest = manifest,
+                    percent = 0,
+                    downloadedBytes = 0L,
+                    totalBytes = expectedSize,
+                    isMandatory = isMandatory
+                )
+
+                val downloadResult = downloader.download(manifest) { percent, downloaded, total ->
+                    _uiState.value = UpdateUiState.Downloading(
+                        manifest = manifest,
+                        percent = percent,
+                        downloadedBytes = downloaded,
+                        totalBytes = total,
+                        isMandatory = isMandatory
+                    )
+                }
+
+                when (downloadResult) {
+                    is ApkDownloadResult.Cancelled -> {
+                        val (code, name) = withContext(Dispatchers.IO) { checker.getInstalledVersion() }
+                        _uiState.value = UpdateUiState.Available(
+                            manifest = manifest,
+                            currentVersionName = name,
+                            currentVersionCode = code,
+                            isMandatory = isMandatory,
+                            isUnsupportedVersion = isMandatory
+                        )
+                    }
+
+                    is ApkDownloadResult.Error -> {
+                        _uiState.value = UpdateUiState.Error(
+                            message = downloadResult.message,
+                            isMandatory = isMandatory,
+                            canRetry = true,
+                            manifest = manifest
+                        )
+                    }
+
+                    is ApkDownloadResult.Success -> {
+                        _uiState.value = UpdateUiState.Verifying(
+                            manifest = manifest,
+                            isMandatory = isMandatory
+                        )
+
+                        when (val verifyResult = verifier.verify(downloadResult.apkFile, manifest)) {
+                            is ApkVerificationResult.Rejected -> {
+                                preferences.clearPendingApk()
+                                _uiState.value = UpdateUiState.Error(
+                                    message = verifyResult.reason,
+                                    isMandatory = isMandatory,
+                                    canRetry = true,
+                                    manifest = manifest
+                                )
+                            }
+
+                            is ApkVerificationResult.Verified -> {
+                                withContext(Dispatchers.IO) {
+                                    downloader.cleanupOtherVersions(keepVersionCode = manifest.versionCode)
+                                    preferences.savePendingApk(
+                                        path = verifyResult.apkFile.absolutePath,
+                                        versionCode = manifest.versionCode,
+                                        sha256 = manifest.sha256
+                                    )
+                                }
+                                launchVerifiedInstall(manifest, verifyResult.apkFile, isMandatory)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun installVerifiedApk(manifest: UpdateManifest, apkFile: File, isMandatory: Boolean) {
+        scope.launch {
+            launchVerifiedInstall(manifest, apkFile, isMandatory)
+        }
+    }
+
+    fun onUnknownSourcesPermissionReturned() {
+        val state = _uiState.value
+        if (state is UpdateUiState.PermissionRequired) {
+            if (installer.canRequestPackageInstalls()) {
+                launchVerifiedInstall(state.manifest, state.apkFile, state.isMandatory)
+            }
+        }
+    }
+
+    private fun launchVerifiedInstall(manifest: UpdateManifest, apkFile: File, isMandatory: Boolean) {
+        when (val result = installer.launchInstall(apkFile)) {
+            InstallLaunchResult.Launched -> {
+                _uiState.value = UpdateUiState.ReadyToInstall(
+                    manifest = manifest,
+                    apkFile = apkFile,
+                    isMandatory = isMandatory
+                )
+            }
+
+            InstallLaunchResult.PermissionRequired -> {
+                _uiState.value = UpdateUiState.PermissionRequired(
+                    manifest = manifest,
+                    apkFile = apkFile,
+                    isMandatory = isMandatory
+                )
+            }
+
+            is InstallLaunchResult.Error -> {
+                _uiState.value = UpdateUiState.Error(
+                    message = result.message,
+                    isMandatory = isMandatory,
+                    canRetry = true,
+                    manifest = manifest
+                )
+            }
+        }
+    }
+
+    fun cancelDownload() {
+        synchronized(jobLock) {
+            downloadJob?.cancel()
+            downloadJob = null
+        }
+    }
+
     fun remindMeLater(manifest: UpdateManifest) {
         scope.launch {
             preferences.setDismissedVersionCode(manifest.versionCode)
@@ -139,18 +282,29 @@ class UpdateManager private constructor(context: Context) {
     }
 
     fun retryLastCheck() {
-        checkForUpdates(force = true)
+        val current = _uiState.value
+        if (current is UpdateUiState.Error && current.manifest != null) {
+            startInAppUpdate(current.manifest, current.isMandatory)
+        } else {
+            checkForUpdates(force = true)
+        }
     }
 
     fun dismissDialog() {
         val state = _uiState.value
         val isMandatory = when (state) {
             is UpdateUiState.Available -> state.isMandatory
+            is UpdateUiState.Downloading -> state.isMandatory
+            is UpdateUiState.Verifying -> state.isMandatory
+            is UpdateUiState.PermissionRequired -> state.isMandatory
+            is UpdateUiState.ReadyToInstall -> state.isMandatory
             is UpdateUiState.Error -> state.isMandatory
             else -> false
         }
         if (!isMandatory) {
             synchronized(jobLock) {
+                downloadJob?.cancel()
+                downloadJob = null
                 if (activeCheckIsForced) {
                     checkJob?.cancel()
                 }
@@ -160,6 +314,8 @@ class UpdateManager private constructor(context: Context) {
     }
 
     companion object {
+        private const val SNOOZE_DURATION_MS = 7L * 24L * 60L * 60L * 1000L
+
         @Volatile
         private var instance: UpdateManager? = null
 

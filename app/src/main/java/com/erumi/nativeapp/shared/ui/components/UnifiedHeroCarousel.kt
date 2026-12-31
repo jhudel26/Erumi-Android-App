@@ -270,8 +270,16 @@ fun UnifiedHeroCarousel(
                                 .background(if (isAnime) ErumiPrimary else ErumiSecondary)
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
+                            val badgeLabel = when (item) {
+                                is HeroMediaItem.AnimeHero -> "NEW ANIME"
+                                is HeroMediaItem.MangaHero -> when (item.manga.contentType.name) {
+                                    "MANGA" -> "NEW MANGA"
+                                    "MANHWA" -> "NEW MANHWA"
+                                    else -> "NEW MANHUA"
+                                }
+                            }
                             Text(
-                                text = if (isAnime) "NEW ANIME" else "NEW MANHUA",
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 0.8.sp

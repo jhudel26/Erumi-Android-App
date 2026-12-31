@@ -73,6 +73,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -434,20 +435,27 @@ fun SettingsScreen(
                                 mangaViewModel.updateDownloads(mangaDownloads.copy(wifiOnly = enabled))
                             }
                         )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
-                            SettingsItem(
-                                icon = Icons.Default.BatteryChargingFull,
-                                title = "Unrestricted Background Downloads",
-                                subtitle = "Exempt Erumi from battery optimization",
-                                onClick = {
+                        SettingsItem(
+                            icon = Icons.Default.BatteryChargingFull,
+                            title = "Unrestricted Background Downloads",
+                            subtitle = if (state.isIgnoringBatteryOptimizations) {
+                                "Allowed — Erumi can download in the background"
+                            } else {
+                                "Exempt Erumi from battery optimization"
+                            },
+                            onClick = {
+                                if (state.isIgnoringBatteryOptimizations) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Battery optimization is already unrestricted.")
+                                    }
+                                } else {
                                     viewModel.requestBatteryOptimization()?.let(onRequestBatteryOptimization)
                                         ?: scope.launch {
                                             snackbarHostState.showSnackbar("Battery optimization is already unrestricted.")
                                         }
                                 }
-                            )
-                        }
+                            }
+                        )
                     }
                 }
             }
@@ -785,8 +793,8 @@ fun SettingsScreen(
     }
 
     if (showDesktopSyncDialog) {
-        var urlInput by remember { mutableStateOf(state.syncSettings.serverUrl) }
-        var codeInput by remember { mutableStateOf(state.syncSettings.pairingCode) }
+        var urlInput by rememberSaveable { mutableStateOf(state.syncSettings.serverUrl) }
+        var codeInput by rememberSaveable { mutableStateOf(state.syncSettings.pairingCode) }
         AlertDialog(
             onDismissRequest = { showDesktopSyncDialog = false },
             containerColor = ErumiElevatedSurface,

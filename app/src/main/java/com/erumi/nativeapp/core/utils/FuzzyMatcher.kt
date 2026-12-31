@@ -170,7 +170,7 @@ object FuzzyMatcher {
                 ("yuukaku-hen" in s || "entertainment district" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 2
                 ("katanakaji no sato" in s || "swordsmith village" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 3
                 ("hashira geiko" in s || "hashira training" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 4
-                "thousand-year blood war" in s || "sennen kessen-hen" in s -> season = 2
+                ("thousand-year blood war" in s || "sennen kessen-hen" in s) && "bleach" in s -> season = 2
                 "final season" in s && ("attack on titan" in s || "shingeki" in s) -> season = 4
             }
         }

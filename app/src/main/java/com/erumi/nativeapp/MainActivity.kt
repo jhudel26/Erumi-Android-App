@@ -49,6 +49,12 @@ class MainActivity : ComponentActivity() {
         // SettingsScreen refreshes exemption state on Lifecycle.Event.ON_RESUME
     }
 
+    private val unknownSourcesLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) {
+        UpdateManager.getInstance(applicationContext).onUnknownSourcesPermissionReturned()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val keepSystemSplash = AtomicBoolean(true)
         val splash = installSplashScreen()
@@ -100,6 +106,8 @@ class MainActivity : ComponentActivity() {
                         if (!prefsLoaded) {
                             val animeDone = experiencePrefs.animeTutorialCompleted.first()
                             val mangaDone = experiencePrefs.mangaTutorialCompleted.first()
+                            // Await first persisted theme emission to avoid cold-launch Dark/OLED flash
+                            runCatching { container.userPreferencesDataStore.userSettingsFlow.first() }
                             tutorialCompleted = animeDone || mangaDone
                             prefsLoaded = true
                         }
@@ -150,12 +158,35 @@ class MainActivity : ComponentActivity() {
                             state = updateState,
                             currentVersionName = BuildConfig.VERSION_NAME,
                             currentVersionCode = BuildConfig.VERSION_CODE,
+                            onStartInAppUpdate = { manifest, isMandatory ->
+                                updateManager.startInAppUpdate(manifest, isMandatory)
+                            },
+                            onInstallVerifiedApk = { manifest, apkFile, isMandatory ->
+                                updateManager.installVerifiedApk(manifest, apkFile, isMandatory)
+                            },
+                            onRequestInstallPermission = {
+                                runCatching {
+                                    unknownSourcesLauncher.launch(updateManager.createUnknownSourcesSettingsIntent())
+                                }.onFailure {
+                                    Toast.makeText(
+                                        this@MainActivity,
+                                        "Unable to open install permission settings",
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            },
+                            onCancelDownload = {
+                                updateManager.cancelDownload()
+                            },
                             onOpenDownloadUrl = { manifest, isMandatory ->
                                 val cleanedUrl = manifest.apkUrl.trim()
-                                val targetUri = Uri.parse(cleanedUrl)
-                                val host = targetUri.host?.lowercase(java.util.Locale.US).orEmpty()
-                                val isTrustedHttps = targetUri.scheme.equals("https", ignoreCase = true) &&
+                                val targetUri = runCatching { Uri.parse(cleanedUrl) }.getOrNull()
+                                val host = targetUri?.host?.lowercase(java.util.Locale.US).orEmpty()
+                                val portOk = targetUri != null && (targetUri.port == -1 || targetUri.port == 443)
+                                val isTrustedHttps = targetUri != null &&
+                                    targetUri.scheme.equals("https", ignoreCase = true) &&
                                     targetUri.userInfo.isNullOrEmpty() &&
+                                    portOk &&
                                     host in UpdateConfig.allowedHosts
                                 if (!isTrustedHttps) {
                                     Toast.makeText(

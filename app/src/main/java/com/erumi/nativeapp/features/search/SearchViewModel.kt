@@ -66,11 +66,11 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
 
         debounceJob = viewModelScope.launch {
             delay(400)
-            performSearch(newQuery)
+            performSearch(newQuery, saveToHistory = false)
         }
     }
 
-    fun performSearch(queryToSearch: String) {
+    fun performSearch(queryToSearch: String, saveToHistory: Boolean = true) {
         val q = queryToSearch.trim()
         if (q.isBlank()) return
 
@@ -91,7 +91,7 @@ class SearchViewModel(application: Application) : AndroidViewModel(application) 
                 when (resource) {
                     is Resource.Success -> {
                         val results = resource.data.orEmpty()
-                        if (results.isNotEmpty()) libraryRepo.addSearchQuery(q)
+                        if (saveToHistory && results.isNotEmpty()) libraryRepo.addSearchQuery(q)
                         _uiState.update {
                             it.copy(
                                 searchResults = results,

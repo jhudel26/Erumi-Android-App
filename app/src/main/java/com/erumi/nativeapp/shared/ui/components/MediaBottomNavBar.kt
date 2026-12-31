@@ -71,13 +71,20 @@ fun MediaBottomNavBar(
         Box(
             modifier = modifier
                 .fillMaxWidth()
+                .background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        0f to Color.Transparent,
+                        0.45f to Color.Black.copy(alpha = 0.65f),
+                        1f to Color.Black.copy(alpha = 0.88f)
+                    )
+                )
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
                 shape = RoundedCornerShape(28.dp),
-                color = ErumiSurface.copy(alpha = 0.92f),
+                color = ErumiSurface.copy(alpha = 0.96f),
                 shadowElevation = 20.dp,
                 tonalElevation = 8.dp,
                 modifier = Modifier

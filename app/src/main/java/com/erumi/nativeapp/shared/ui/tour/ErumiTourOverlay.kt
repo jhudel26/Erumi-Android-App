@@ -172,12 +172,13 @@ fun ErumiTourOverlay(
                     blendMode = BlendMode.Clear
                 )
 
-                // Glowing neon border
+                // Glowing neon border (density-scaled expansion)
+                val pulsePx = pulseExpansion.dp.toPx()
                 drawRoundRect(
                     color = ErumiPrimary,
-                    topLeft = Offset(cutLeft - pulseExpansion, cutTop - pulseExpansion),
-                    size = Size(cutWidth + pulseExpansion * 2, cutHeight + pulseExpansion * 2),
-                    cornerRadius = CornerRadius(corner, corner),
+                    topLeft = Offset(cutLeft - pulsePx, cutTop - pulsePx),
+                    size = Size(cutWidth + pulsePx * 2, cutHeight + pulsePx * 2),
+                    cornerRadius = CornerRadius(corner + pulsePx, corner + pulsePx),
                     style = Stroke(width = 2.5.dp.toPx())
                 )
             }

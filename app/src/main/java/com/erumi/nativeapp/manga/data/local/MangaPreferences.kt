@@ -95,6 +95,8 @@ class MangaPreferencesDataStore(private val context: Context) {
         val FULLSCREEN = booleanPreferencesKey("fullscreen_reader")
         val AUTO_SAVE = booleanPreferencesKey("auto_save_progress")
         val AUTO_SCROLL_INTERVAL_SEC = intPreferencesKey("auto_scroll_interval_sec")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
+        val DIMMER_ALPHA = androidx.datastore.preferences.core.floatPreferencesKey("reader_dimmer_alpha")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val DOWNLOAD_LOCATION = stringPreferencesKey("download_location")
     }
@@ -121,7 +123,9 @@ class MangaPreferencesDataStore(private val context: Context) {
                 fullscreen = prefs[Keys.FULLSCREEN] ?: true,
                 autoSaveProgress = prefs[Keys.AUTO_SAVE] ?: true,
                 autoScrollIntervalSec = (prefs[Keys.AUTO_SCROLL_INTERVAL_SEC] ?: DEFAULT_AUTO_SCROLL_SECONDS)
-                    .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS)
+                    .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS),
+                keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
+                dimmerAlpha = (prefs[Keys.DIMMER_ALPHA] ?: 0f).coerceIn(0f, 0.6f)
             )
         }
 
@@ -147,6 +151,8 @@ class MangaPreferencesDataStore(private val context: Context) {
             it[Keys.AUTO_SAVE] = settings.autoSaveProgress
             it[Keys.AUTO_SCROLL_INTERVAL_SEC] = settings.autoScrollIntervalSec
                 .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS)
+            it[Keys.KEEP_SCREEN_ON] = settings.keepScreenOn
+            it[Keys.DIMMER_ALPHA] = settings.dimmerAlpha.coerceIn(0f, 0.6f)
         }
     }
 

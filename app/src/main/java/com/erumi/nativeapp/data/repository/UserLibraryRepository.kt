@@ -103,6 +103,20 @@ class UserLibraryRepository(
             getPosterForAnime(animeId)
         }
 
+        val existingHistory = db.watchHistoryDao().getHistoryForAnime(animeId)
+            .firstOrNull { it.episodeNumber == episodeNumber }
+        // Preserve substantial existing watch progress if a brief accidental reopen reports < 5s
+        val effectivePositionMs = if (
+            positionMs < 5_000L &&
+            existingHistory != null &&
+            existingHistory.positionMs > positionMs
+        ) {
+            existingHistory.positionMs
+        } else {
+            positionMs
+        }
+        val effectiveDurationMs = if (durationMs > 0L) durationMs else (existingHistory?.durationMs ?: 0L)
+
         db.watchHistoryDao().upsertHistory(
             WatchHistoryEntity(
                 id = historyId,
@@ -110,23 +124,23 @@ class UserLibraryRepository(
                 animeTitle = animeTitle,
                 poster = resolvedPoster,
                 episodeNumber = episodeNumber,
-                positionMs = positionMs,
-                durationMs = durationMs,
+                positionMs = effectivePositionMs,
+                durationMs = effectiveDurationMs,
                 watchedAt = now
             )
         )
 
         // Only put in Continue Watching if not completed (e.g. less than 95% watched)
-        val isFinished = durationMs > 0 && (positionMs.toFloat() / durationMs.toFloat()) >= 0.95f
-        if (!isFinished && positionMs > 5_000) {
+        val isFinished = effectiveDurationMs > 0 && (effectivePositionMs.toFloat() / effectiveDurationMs.toFloat()) >= 0.95f
+        if (!isFinished && effectivePositionMs > 5_000) {
             db.continueWatchingDao().upsertContinueWatching(
                 ContinueWatchingEntity(
                     animeId = animeId,
                     animeTitle = animeTitle,
                     poster = resolvedPoster,
                     episodeNumber = episodeNumber,
-                    positionMs = positionMs,
-                    durationMs = durationMs,
+                    positionMs = effectivePositionMs,
+                    durationMs = effectiveDurationMs,
                     updatedAt = now
                 )
             )
@@ -330,85 +344,14 @@ class UserLibraryRepository(
         )
         db.downloadDao().insertOrUpdateDownload(entity)
 
-        // 4b. Download external subtitles locally for 100% offline viewing (clean stale dir first)
+        // 4b. Prepare subtitle dir (clean stale dir first); fetch subtitles asynchronously so slow hosts never block video queueing.
         val subDir = File(resolveSubsRootDir(), safeDownloadKey(downloadId))
         if (subDir.exists()) {
             runCatching { subDir.deleteRecursively() }
         }
-        if (subtitles.isNotEmpty()) {
-            if (!subDir.exists()) subDir.mkdirs()
 
-            val maxSubBytes = 2L * 1024L * 1024L
-            val localSubs = coroutineScope {
-                subtitles.mapIndexed { idx, sub ->
-                    async {
-                        try {
-                            val req = Request.Builder()
-                                .url(sub.url)
-                                .header("User-Agent", com.erumi.nativeapp.core.common.Constants.USER_AGENT)
-                                .apply {
-                                    if (!referer.isNullOrBlank()) header("Referer", referer)
-                                }
-                                .build()
-                            val body = ApiClient.okHttpClient.newCall(req).execute().use { resp ->
-                                if (!resp.isSuccessful) {
-                                    null
-                                } else {
-                                    val rb = resp.body ?: return@use null
-                                    if (rb.contentLength() > maxSubBytes) return@use null
-                                    rb.byteStream().use { input ->
-                                        val out = java.io.ByteArrayOutputStream()
-                                        val buf = ByteArray(4096)
-                                        var total = 0L
-                                        while (true) {
-                                            val r = input.read(buf)
-                                            if (r == -1) break
-                                            total += r
-                                            if (total > maxSubBytes) return@use null
-                                            out.write(buf, 0, r)
-                                        }
-                                        out.toString(Charsets.UTF_8.name())
-                                    }
-                                }
-                            }
-                            if (!body.isNullOrBlank()) {
-                                val safeLang = sub.language.ifBlank { "und" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                val subFile = File(subDir, "${safeLang}_$idx.vtt")
-                                subFile.writeText(body, Charsets.UTF_8)
-                                SubtitleTrack(
-                                    label = sub.label,
-                                    url = Uri.fromFile(subFile).toString(),
-                                    language = sub.language
-                                )
-                            } else null
-                        } catch (e: Exception) {
-                            if (e is kotlinx.coroutines.CancellationException) throw e
-                            android.util.Log.e("ErumiDownload", "Failed to download offline subtitle: ${sub.url}", e)
-                            null
-                        }
-                    }
-                }.awaitAll().filterNotNull()
-            }
-
-            if (localSubs.isNotEmpty() && db.downloadDao().getDownloadById(downloadId) != null) {
-                runCatching {
-                    val jsonFile = File(subDir, "subs.json")
-                    jsonFile.writeText(gson.toJson(localSubs), Charsets.UTF_8)
-                    android.util.Log.d("ErumiDownload", "Saved ${localSubs.size} offline subtitles for $downloadId")
-                }.onFailure {
-                    android.util.Log.e("ErumiDownload", "Failed to persist subs.json for $downloadId", it)
-                }
-            }
-        }
-
-        // Guard against resurrecting a download deleted while subtitles were fetching.
-        if (db.downloadDao().getDownloadById(downloadId) == null) {
-            ErumiDownloadUtil.clearReplacing(downloadId)
-            runCatching { subDir.deleteRecursively() }
-            return@withContext
-        }
-
-        // 5. Queue the download with Media3.
+        // 5. Queue the download with Media3 immediately.
+        var enqueued = false
         try {
             val mimeType = if (streamUrl.contains("m3u8", ignoreCase = true)) {
                 MimeTypes.APPLICATION_M3U8
@@ -424,7 +367,7 @@ class UserLibraryRepository(
                 downloadRequest,
                 true
             )
-            ErumiDownloadUtil.clearReplacing(downloadId)
+            enqueued = true
             android.util.Log.d("ErumiDownload", "sendAddDownload OK for $downloadId")
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
@@ -435,6 +378,80 @@ class UserLibraryRepository(
                     entity.copy(status = DownloadStatus.FAILED, error = e.message)
                 )
             }
+        }
+
+        if (enqueued && subtitles.isNotEmpty()) {
+            if (!subDir.exists()) subDir.mkdirs()
+
+            val maxSubBytes = 2L * 1024L * 1024L
+            val localSubs = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                coroutineScope {
+                    subtitles.mapIndexed { idx, sub ->
+                        async {
+                            try {
+                                val req = Request.Builder()
+                                    .url(sub.url)
+                                    .header("User-Agent", com.erumi.nativeapp.core.common.Constants.USER_AGENT)
+                                    .apply {
+                                        if (!referer.isNullOrBlank()) header("Referer", referer)
+                                    }
+                                    .build()
+                                val body = ApiClient.mediaOkHttpClient.newCall(req).execute().use { resp ->
+                                    if (!resp.isSuccessful) {
+                                        null
+                                    } else {
+                                        val rb = resp.body ?: return@use null
+                                        if (rb.contentLength() > maxSubBytes) return@use null
+                                        rb.byteStream().use { input ->
+                                            val out = java.io.ByteArrayOutputStream()
+                                            val buf = ByteArray(4096)
+                                            var total = 0L
+                                            while (true) {
+                                                val r = input.read(buf)
+                                                if (r == -1) break
+                                                total += r
+                                                if (total > maxSubBytes) return@use null
+                                                out.write(buf, 0, r)
+                                            }
+                                            out.toString(Charsets.UTF_8.name())
+                                        }
+                                    }
+                                }
+                                if (!body.isNullOrBlank()) {
+                                    val safeLang = sub.language.ifBlank { "und" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                    val subFile = File(subDir, "${safeLang}_$idx.vtt")
+                                    subFile.writeText(body, Charsets.UTF_8)
+                                    SubtitleTrack(
+                                        label = sub.label,
+                                        url = Uri.fromFile(subFile).toString(),
+                                        language = sub.language
+                                    )
+                                } else null
+                            } catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                android.util.Log.e("ErumiDownload", "Failed to download offline subtitle: ${sub.url}", e)
+                                null
+                            }
+                        }
+                    }.awaitAll().filterNotNull()
+                }
+            }.orEmpty()
+
+            if (localSubs.isNotEmpty() && db.downloadDao().getDownloadById(downloadId) != null) {
+                runCatching {
+                    val jsonFile = File(subDir, "subs.json")
+                    jsonFile.writeText(gson.toJson(localSubs), Charsets.UTF_8)
+                    android.util.Log.d("ErumiDownload", "Saved ${localSubs.size} offline subtitles for $downloadId")
+                }.onFailure {
+                    android.util.Log.e("ErumiDownload", "Failed to persist subs.json for $downloadId", it)
+                }
+            }
+        }
+
+        // Guard against stale replacing flag if onDownloadRemoved never fired; delay clearing to win against async remove callback.
+        if (enqueued) {
+            kotlinx.coroutines.delay(5_000L)
+            ErumiDownloadUtil.clearReplacing(downloadId)
         }
     }
 

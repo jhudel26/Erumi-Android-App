@@ -44,48 +44,52 @@ class FlameComicsSource(
     override suspend fun getLatest(page: Int): MangaResult<MangaPagedResult> =
         browse(page = page.coerceAtLeast(1), sort = MangaSortOption.LATEST_UPDATES, genre = null, status = null)
 
+    @Volatile
+    private var cachedCatalog: Pair<Long, List<CachedSeries>>? = null
+
+    private data class CachedSeries(
+        val manga: Manga,
+        val status: String,
+        val genres: List<String>,
+        val popularityRank: Int,
+        val likes: Int,
+        val lastEdit: Long,
+        val addedTime: Long
+    )
+
     override suspend fun search(query: String, page: Int): MangaResult<MangaPagedResult> {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return getPopular(page)
-        val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val url = if (page > 1) {
-            "$BASE_URL/browse?search=$encoded&page=$page"
-        } else {
-            "$BASE_URL/browse?search=$encoded"
-        }
-        return fetchSeriesList(url)
+        return queryCatalog(
+            page = page.coerceAtLeast(1),
+            sort = MangaSortOption.POPULARITY,
+            query = trimmed,
+            genre = null,
+            status = null
+        )
     }
 
-    override suspend fun getByGenre(genre: String, page: Int): MangaResult<MangaPagedResult> {
-        val slug = genre.trim().lowercase(Locale.US).replace(' ', '-')
-        val url = if (page > 1) {
-            "$BASE_URL/genre/$slug?page=$page"
-        } else {
-            "$BASE_URL/genre/$slug"
-        }
-        return fetchSeriesList(url)
-    }
+    override suspend fun getByGenre(genre: String, page: Int): MangaResult<MangaPagedResult> =
+        queryCatalog(
+            page = page.coerceAtLeast(1),
+            sort = MangaSortOption.POPULARITY,
+            query = null,
+            genre = genre,
+            status = null
+        )
 
     override suspend fun browse(
         page: Int,
         sort: MangaSortOption,
         genre: String?,
         status: String?
-    ): MangaResult<MangaPagedResult> {
-        if (!genre.isNullOrBlank()) return getByGenre(genre, page)
-        val path = when (sort) {
-            MangaSortOption.POPULARITY, MangaSortOption.RATING -> "popular"
-            MangaSortOption.LATEST_UPDATES -> "latest"
-            MangaSortOption.RECENTLY_ADDED -> "new"
-            MangaSortOption.ALPHABETICAL -> "alphabetical"
-        }
-        val url = if (page > 1) {
-            "$BASE_URL/browse?order=$path&page=$page"
-        } else {
-            "$BASE_URL/browse?order=$path"
-        }
-        return fetchSeriesList(url)
-    }
+    ): MangaResult<MangaPagedResult> = queryCatalog(
+        page = page.coerceAtLeast(1),
+        sort = sort,
+        query = null,
+        genre = genre,
+        status = status
+    )
 
     override suspend fun getDetails(mangaUrl: String): MangaResult<MangaDetails> = withContext(Dispatchers.IO) {
         runCatching {
@@ -140,11 +144,15 @@ class FlameComicsSource(
                 author = author,
                 artist = author,
                 chapterCount = chapters.size,
-                updatedAt = chapters.firstOrNull()?.uploadedAt
+                updatedAt = chapters.firstOrNull()?.uploadedAt,
+                prefetchedChapters = chapters
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Flame Comics details", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Flame Comics details", it)
+            }
         )
     }
 
@@ -306,43 +314,119 @@ class FlameComicsSource(
         )
     }
 
-    private suspend fun fetchSeriesList(url: String): MangaResult<MangaPagedResult> = withContext(Dispatchers.IO) {
-        runCatching {
-            val html = fetchHtml(url)
-            val nextData = extractNextData(html)
-            val seriesArray = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
-                ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
-                ?.get("series")?.takeIf { it.isJsonArray }?.asJsonArray
+    private suspend fun loadCatalog(): List<CachedSeries> {
+        val now = System.currentTimeMillis()
+        cachedCatalog?.let { (ts, items) ->
+            if (now - ts < CATALOG_CACHE_TTL_MS && items.isNotEmpty()) {
+                return items
+            }
+        }
+        val html = fetchHtml("$BASE_URL/browse")
+        val nextData = extractNextData(html)
+        val seriesArray = nextData?.get("props")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("pageProps")?.takeIf { it.isJsonObject }?.asJsonObject
+            ?.get("series")?.takeIf { it.isJsonArray }?.asJsonArray
+            ?: error("Could not find Flame Comics catalog in NEXT_DATA")
 
-            val items = mutableListOf<Manga>()
-            if (seriesArray != null) {
-                for (el in seriesArray) {
-                    val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
-                    val id = obj.get("series_id").asStringOrNull() ?: continue
-                    val title = obj.get("title").asStringOrNull() ?: continue
-                    val cover = obj.get("cover").asStringOrNull()?.let { "$CDN_BASE/uploads/images/series/$id/$it" }
-                    val typeStr = obj.get("type").asStringOrNull().orEmpty()
+        val parsed = mutableListOf<CachedSeries>()
+        for (el in seriesArray) {
+            val obj = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+            val id = obj.get("series_id").asStringOrNull() ?: continue
+            val title = obj.get("title").asStringOrNull() ?: continue
+            val typeStr = obj.get("type").asStringOrNull().orEmpty().lowercase(Locale.US)
+            // Skip prose novels — Erumi only displays comics/manga/manhwa/manhua
+            if ("novel" in typeStr) continue
 
-                    val contentType = when {
-                        "manhwa" in typeStr.lowercase(Locale.US) -> MangaContentType.MANHWA
-                        "manga" in typeStr.lowercase(Locale.US) -> MangaContentType.MANGA
-                        else -> MangaContentType.MANHUA
-                    }
+            val cover = obj.get("cover").asStringOrNull()?.let { "$CDN_BASE/uploads/images/series/$id/$it" }
+            val statusStr = obj.get("status").asStringOrNull().orEmpty()
+            val categories = obj.get("categories")?.takeIf { it.isJsonArray }?.asJsonArray
+                ?.mapNotNull { it.asStringOrNull()?.trim() }
+                ?.filter { it.isNotEmpty() }
+                .orEmpty()
 
-                    items.add(
-                        Manga(
-                            id = "$ID:$id",
-                            sourceId = ID,
-                            url = "$BASE_URL/series/$id",
-                            title = title,
-                            coverUrl = cover,
-                            contentType = contentType
-                        )
-                    )
-                }
+            val contentType = when {
+                "manhwa" in typeStr -> MangaContentType.MANHWA
+                "manga" in typeStr -> MangaContentType.MANGA
+                "manhua" in typeStr -> MangaContentType.MANHUA
+                else -> MangaContentType.MANHWA
             }
 
-            MangaPagedResult(items = items, hasNextPage = false)
+            val popularityRank = obj.get("popularityRank").asIntOrNull() ?: Int.MAX_VALUE
+            val likes = obj.get("likes").asIntOrNull() ?: 0
+            val lastEdit = obj.get("last_edit").asLongOrNull() ?: 0L
+            val addedTime = obj.get("time").asLongOrNull() ?: 0L
+
+            parsed.add(
+                CachedSeries(
+                    manga = Manga(
+                        id = "$ID:$id",
+                        sourceId = ID,
+                        url = "$BASE_URL/series/$id",
+                        title = title,
+                        coverUrl = cover,
+                        status = parseStatus(statusStr),
+                        contentType = contentType,
+                        genres = categories
+                    ),
+                    status = statusStr.lowercase(Locale.US),
+                    genres = categories.map { it.lowercase(Locale.US) },
+                    popularityRank = popularityRank,
+                    likes = likes,
+                    lastEdit = lastEdit,
+                    addedTime = addedTime
+                )
+            )
+        }
+        if (parsed.isNotEmpty()) {
+            cachedCatalog = now to parsed
+        }
+        return parsed
+    }
+
+    private suspend fun queryCatalog(
+        page: Int,
+        sort: MangaSortOption,
+        query: String?,
+        genre: String?,
+        status: String?
+    ): MangaResult<MangaPagedResult> = withContext(Dispatchers.IO) {
+        runCatching {
+            val catalog = loadCatalog()
+            val qTokens = query?.trim()?.lowercase(Locale.US)
+                ?.split(Regex("""\s+"""))
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            val targetGenre = genre?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() }
+            val targetStatus = status?.trim()?.lowercase(Locale.US)?.takeIf { it.isNotEmpty() && it != "all" }
+
+            val filtered = catalog.filter { entry ->
+                val matchesQuery = qTokens.isEmpty() || qTokens.all { tok ->
+                    entry.manga.title.lowercase(Locale.US).contains(tok)
+                }
+                val matchesGenre = targetGenre == null || entry.genres.any { it == targetGenre }
+                val matchesStatus = targetStatus == null || entry.status.contains(targetStatus)
+                matchesQuery && matchesGenre && matchesStatus
+            }
+
+            val sorted = when (sort) {
+                MangaSortOption.POPULARITY -> filtered.sortedWith(
+                    compareBy<CachedSeries> { it.popularityRank }.thenByDescending { it.likes }
+                )
+                MangaSortOption.RATING -> filtered.sortedByDescending { it.likes }
+                MangaSortOption.LATEST_UPDATES -> filtered.sortedByDescending { it.lastEdit }
+                MangaSortOption.RECENTLY_ADDED -> filtered.sortedByDescending { it.addedTime }
+                MangaSortOption.ALPHABETICAL -> filtered.sortedBy { it.manga.title.lowercase(Locale.US) }
+            }
+
+            val fromIndex = (page - 1) * PAGE_SIZE
+            val pageItems = if (fromIndex >= sorted.size) {
+                emptyList()
+            } else {
+                sorted.subList(fromIndex, minOf(fromIndex + PAGE_SIZE, sorted.size)).map { it.manga }
+            }
+            val hasNext = fromIndex + PAGE_SIZE < sorted.size
+
+            MangaPagedResult(items = pageItems, hasNextPage = hasNext)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
             onFailure = {
@@ -359,11 +443,20 @@ class FlameComicsSource(
             val chNumStr = obj.get("chapter").asStringOrNull().orEmpty()
             val chTitle = obj.get("title").asStringOrNull().orEmpty()
             val token = obj.get("token").asStringOrNull().orEmpty()
+            if (token.isBlank()) continue
             val chNum = chNumStr.toFloatOrNull()
+            val formattedNum = when {
+                chNum != null && chNum % 1f == 0f -> chNum.toInt().toString()
+                chNum != null -> chNum.toString()
+                else -> chNumStr.removeSuffix(".00").removeSuffix(".0")
+            }
 
             val displayName = buildString {
-                append("Chapter ").append(chNumStr.removeSuffix(".00"))
+                append("Chapter ").append(formattedNum)
                 if (chTitle.isNotBlank()) append(": ").append(chTitle)
+            }
+            val uploadedAt = obj.get("release_date").asLongOrNull()?.let { ts ->
+                if (ts < 10_000_000_000L) ts * 1000L else ts
             }
 
             val chUrl = "$BASE_URL/series/$seriesId/$token"
@@ -374,15 +467,22 @@ class FlameComicsSource(
                     sourceId = ID,
                     url = chUrl,
                     name = displayName,
-                    number = chNum
+                    number = chNum,
+                    uploadedAt = uploadedAt
                 )
             )
         }
-        return list
+        return list.distinctBy { it.url }
     }
 
     private fun JsonElement?.asStringOrNull(): String? =
         if (this != null && !isJsonNull && isJsonPrimitive) asString else null
+
+    private fun JsonElement?.asIntOrNull(): Int? =
+        if (this != null && !isJsonNull && isJsonPrimitive) runCatching { asInt }.getOrNull() else null
+
+    private fun JsonElement?.asLongOrNull(): Long? =
+        if (this != null && !isJsonNull && isJsonPrimitive) runCatching { asLong }.getOrNull() else null
 
     private fun extractNextData(html: String): JsonObject? {
         val match = Regex("""<script id="__NEXT_DATA__" type="application/json">([^<]+)</script>""").find(html)
@@ -428,10 +528,13 @@ class FlameComicsSource(
         const val ID = "flamecomics"
         const val BASE_URL = "https://flamecomics.xyz"
         private const val CDN_BASE = "https://cdn.flamecomics.xyz"
+        private const val PAGE_SIZE = 24
+        private const val CATALOG_CACHE_TTL_MS = 5 * 60 * 1000L
 
         val GENRES = listOf(
-            "Action", "Adventure", "Cultivation", "Fantasy", "Martial Arts",
-            "Magic", "Comedy", "Drama", "Shounen", "Supernatural"
+            "Academy", "Action", "Adventure", "Comedy", "Drama", "Fantasy",
+            "Harem", "Historical", "Magic", "Martial Arts", "Mystery",
+            "Romance", "School Life", "Shounen", "Supernatural"
         )
     }
 }
