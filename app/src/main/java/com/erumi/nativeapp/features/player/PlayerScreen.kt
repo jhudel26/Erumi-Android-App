@@ -133,6 +133,7 @@ import kotlinx.coroutines.flow.StateFlow
 import java.util.Locale
 import kotlin.math.roundToInt
 
+@OptIn(UnstableApi::class)
 private val ASPECT_MODES = listOf(
     AspectRatioFrameLayout.RESIZE_MODE_FIT,
     AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
@@ -296,7 +297,7 @@ fun PlayerScreen(
         }
     }
 
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE -> {
@@ -305,6 +306,10 @@ fun PlayerScreen(
                         isLifecyclePaused = true
                         viewModel.pause()
                     }
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    isLifecyclePaused = true
+                    viewModel.pause()
                 }
                 Lifecycle.Event.ON_RESUME -> {
                     isLifecyclePaused = false
@@ -448,8 +453,11 @@ fun PlayerScreen(
                 }
                 .pointerInput(isLocked) {
                     if (isLocked) return@pointerInput
+                    var dragIsBrightness = true
                     detectVerticalDragGestures(
-                        onDragStart = {
+                        onDragStart = { startOffset ->
+                            val viewWidth = size.width.toFloat().coerceAtLeast(1f)
+                            dragIsBrightness = startOffset.x < viewWidth / 2f
                             // Refresh hardware volume & window brightness at drag start
                             val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
                             val cur = audioManager.getStreamVolume(AudioManager.STREAM_MUSIC)
@@ -458,10 +466,10 @@ fun PlayerScreen(
                             if (curB in 0f..1f) brightnessLevel = curB
                         },
                         onVerticalDrag = { change, dragAmount ->
-                            val viewWidth = size.width.toFloat().coerceAtLeast(1f)
+                            change.consume()
                             val viewHeight = size.height.toFloat().coerceAtLeast(1f)
                             val delta = -dragAmount / (viewHeight * 0.7f)
-                            if (change.position.x < viewWidth / 2f) {
+                            if (dragIsBrightness) {
                                 val newBrightness = (brightnessLevel + delta).coerceIn(0.01f, 1f)
                                 brightnessLevel = newBrightness
                                 showBrightnessHud = true
@@ -563,7 +571,7 @@ fun PlayerScreen(
                             onClick = { viewModel.retryPlayback() },
                             colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary)
                         ) {
-                            Text(text = "Retry", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                            Text(text = "Retry", color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, fontWeight = FontWeight.Bold)
                         }
                         OutlinedButton(onClick = onBackClick) {
                             Text(text = "Go Back", color = ErumiPrimaryText)
@@ -680,7 +688,7 @@ fun PlayerScreen(
                     ) {
                         Text(
                             text = "Play Now",
-                            color = ErumiBackground,
+                            color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -846,7 +854,12 @@ fun PlayerScreen(
                             Text(text = ASPECT_LABELS[aspectModeIndex], color = ErumiPrimaryText, fontWeight = FontWeight.Bold)
                         }
 
-                        if (activity != null) {
+                        val supportsPip = remember(activity) {
+                            activity?.packageManager?.hasSystemFeature(
+                                android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE
+                            ) == true
+                        }
+                        if (activity != null && supportsPip) {
                             IconButton(
                                 onClick = {
                                     runCatching {
@@ -871,6 +884,7 @@ fun PlayerScreen(
                             onClick = { viewModel.downloadCurrentEpisode() },
                             enabled = state.downloadStatus != DownloadStatus.COMPLETED &&
                                 state.downloadStatus != DownloadStatus.DOWNLOADING &&
+                                state.downloadStatus != DownloadStatus.QUEUED &&
                                 state.downloadStatus != DownloadStatus.PENDING,
                             modifier = Modifier.size(44.dp)
                         ) {
@@ -878,7 +892,7 @@ fun PlayerScreen(
                                 DownloadStatus.COMPLETED -> {
                                     Icon(imageVector = Icons.Default.CheckCircle, contentDescription = "Downloaded", tint = ErumiPrimary)
                                 }
-                                DownloadStatus.DOWNLOADING, DownloadStatus.PENDING -> {
+                                DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.PENDING -> {
                                     CircularProgressIndicator(color = ErumiPrimary, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                                 }
                                 else -> {
@@ -890,6 +904,12 @@ fun PlayerScreen(
                 }
 
                 // Center Play / Pause & Seek Controls with subtle radial scrim
+                val sortedEps = remember(state.episodes) { state.episodes.sortedBy { it.episodeNumber } }
+                val curEpIdx = remember(sortedEps, state.currentEpisodeNumber) {
+                    sortedEps.indexOfFirst { it.episodeNumber == state.currentEpisodeNumber }
+                }
+                val hasPrevEp = if (curEpIdx >= 0) curEpIdx > 0 else state.currentEpisodeNumber > 1
+                val hasNextEp = if (curEpIdx >= 0) curEpIdx < sortedEps.lastIndex else state.currentEpisodeNumber < state.totalEpisodes
                 Row(
                     modifier = Modifier
                         .align(Alignment.Center)
@@ -901,13 +921,13 @@ fun PlayerScreen(
                 ) {
                     IconButton(
                         onClick = { viewModel.playPrevEpisode() },
-                        enabled = state.currentEpisodeNumber > 1,
+                        enabled = hasPrevEp,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipPrevious,
                             contentDescription = "Previous Episode",
-                            tint = if (state.currentEpisodeNumber > 1) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.4f),
+                            tint = if (hasPrevEp) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.4f),
                             modifier = Modifier.size(32.dp)
                         )
                     }
@@ -927,7 +947,7 @@ fun PlayerScreen(
                         Icon(
                             imageVector = if (state.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
                             contentDescription = if (state.isPlaying) "Pause" else "Play",
-                            tint = ErumiBackground,
+                            tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                             modifier = Modifier.size(38.dp)
                         )
                     }
@@ -938,13 +958,13 @@ fun PlayerScreen(
 
                     IconButton(
                         onClick = { viewModel.playNextEpisode() },
-                        enabled = state.currentEpisodeNumber < state.totalEpisodes,
+                        enabled = hasNextEp,
                         modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.SkipNext,
                             contentDescription = "Next Episode",
-                            tint = if (state.currentEpisodeNumber < state.totalEpisodes) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.4f),
+                            tint = if (hasNextEp) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.4f),
                             modifier = Modifier.size(32.dp)
                         )
                     }

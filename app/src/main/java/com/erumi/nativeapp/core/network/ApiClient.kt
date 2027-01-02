@@ -10,8 +10,11 @@ import java.net.URI
 import java.util.concurrent.TimeUnit
 
 internal object SharedHttpPool {
-    val dispatcher: Dispatcher = Dispatcher()
+    val apiDispatcher: Dispatcher = Dispatcher()
+    val mediaDispatcher: Dispatcher = Dispatcher()
     val connectionPool: ConnectionPool = ConnectionPool(10, 5, TimeUnit.MINUTES)
+    // Legacy alias kept for MangaHttpClient compatibility
+    val dispatcher: Dispatcher get() = apiDispatcher
 }
 
 object ApiClient {
@@ -25,30 +28,30 @@ object ApiClient {
 
     /**
      * Lightweight client for ExoPlayer / HLS segment streaming.
-     * Shares connection pool & dispatcher without blocking Thread.sleep retry loops.
+     * Uses a dedicated dispatcher so API 429 retry backoffs never starve video playback.
      */
     val mediaOkHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .dispatcher(SharedHttpPool.dispatcher)
+            .dispatcher(SharedHttpPool.mediaDispatcher)
             .connectionPool(SharedHttpPool.connectionPool)
             .connectTimeout(20, TimeUnit.SECONDS)
             .readTimeout(30, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .build()
     }
 
     val okHttpClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .dispatcher(SharedHttpPool.dispatcher)
+            .dispatcher(SharedHttpPool.apiDispatcher)
             .connectionPool(SharedHttpPool.connectionPool)
             .connectTimeout(30, TimeUnit.SECONDS)
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .retryOnConnectionFailure(true)
             .addInterceptor { chain ->
                 val original = chain.request()
@@ -67,7 +70,10 @@ object ApiClient {
 
                 val reqBuilder = original.newBuilder()
                     .removeHeader("X-Custom-Referer")
-                if (original.header("User-Agent").isNullOrBlank()) {
+                val isMangaDex = MangaHttpClient.isMangaDexHost(url)
+                if (isMangaDex) {
+                    reqBuilder.header("User-Agent", MangaHttpClient.MANGADEX_USER_AGENT)
+                } else if (original.header("User-Agent").isNullOrBlank()) {
                     reqBuilder.header("User-Agent", Constants.USER_AGENT)
                 }
 
@@ -75,17 +81,22 @@ object ApiClient {
                     if (originalRef.isNullOrBlank()) {
                         reqBuilder.header("Referer", resolvedRef)
                     }
-                    if (original.header("Origin").isNullOrBlank()) {
-                        safeOrigin(resolvedRef)?.let { origin ->
-                            reqBuilder.header("Origin", origin)
-                        }
+                    val refOrigin = safeOrigin(resolvedRef)
+                    if (original.header("Origin").isNullOrBlank() && refOrigin != null) {
+                        reqBuilder.header("Origin", refOrigin)
                     }
 
                     if (mangaReferer == null && original.header("Sec-Fetch-Dest").isNullOrBlank()) {
+                        val reqOrigin = safeOrigin(url)
+                        val fetchSite = if (refOrigin != null && refOrigin.equals(reqOrigin, ignoreCase = true)) {
+                            "same-origin"
+                        } else {
+                            "cross-site"
+                        }
                         reqBuilder
                             .header("Sec-Fetch-Dest", "empty")
                             .header("Sec-Fetch-Mode", "cors")
-                            .header("Sec-Fetch-Site", "cross-site")
+                            .header("Sec-Fetch-Site", fetchSite)
                     }
                 }
 
@@ -96,6 +107,7 @@ object ApiClient {
                 var retryCount = 0
 
                 while (isIdempotent && (response.code == 429 || response.code == 503) && retryCount < 2) {
+                    if (chain.call().isCanceled()) break
                     retryCount++
                     val retryAfterSec = response.header("Retry-After")?.toLongOrNull()
                     response.close()
@@ -113,6 +125,15 @@ object ApiClient {
                         }
                     }
                     response = chain.proceed(builtRequest)
+                }
+
+                // Guard image CDNs (e.g. MangaDex) against caching HTML challenge redirects as images
+                if (isMangaDex && response.isSuccessful) {
+                    val contentType = response.header("Content-Type")?.lowercase(java.util.Locale.US).orEmpty()
+                    if (contentType.startsWith("text/html")) {
+                        response.close()
+                        throw java.io.IOException("Unexpected HTML response from MangaDex image host")
+                    }
                 }
 
                 response

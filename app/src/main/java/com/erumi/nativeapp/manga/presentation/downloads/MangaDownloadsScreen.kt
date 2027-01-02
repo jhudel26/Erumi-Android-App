@@ -123,7 +123,7 @@ internal fun consolidateMangaDownloads(
 ): List<MangaDownloadGroup> {
     return items
         .filter { it.status != MangaDownloadStatus.CANCELLED }
-        .groupBy { it.mangaTitle.trim().lowercase().ifBlank { it.mangaId } }
+        .groupBy { it.mangaTitle.trim().lowercase(java.util.Locale.US).ifBlank { it.mangaId } }
         .map { (groupKey, chList) ->
             val consolidated = chList
                 .groupBy { item ->
@@ -165,7 +165,7 @@ internal fun consolidateMangaDownloads(
                 consolidated.isNotEmpty() -> consolidated.sumOf { it.progress } / consolidated.size
                 else -> 0
             }
-            val totalBytes = consolidated.sumOf { sizeResolver(it) }
+            val totalBytes = consolidated.sumOf { runCatching { sizeResolver(it) }.getOrDefault(0L) }
 
             MangaDownloadGroup(
                 groupKey = groupKey,
@@ -260,7 +260,11 @@ class MangaDownloadsViewModel(application: Application) : AndroidViewModel(appli
 
     fun cancelAll(groups: List<MangaDownloadGroup>) = viewModelScope.launch {
         groups.flatMap { it.chapters }
-            .filter { it.status == MangaDownloadStatus.DOWNLOADING || it.status == MangaDownloadStatus.QUEUED }
+            .filter {
+                it.status == MangaDownloadStatus.DOWNLOADING ||
+                    it.status == MangaDownloadStatus.QUEUED ||
+                    it.status == MangaDownloadStatus.PENDING
+            }
             .forEach { manager.cancel(it.id) }
     }
 
@@ -289,7 +293,6 @@ fun MangaDownloadsScreen(
     val groups by viewModel.groups.collectAsState()
     var storage by remember { mutableLongStateOf(0L) }
     var groupToDelete by remember { mutableStateOf<MangaDownloadGroup?>(null) }
-    val expandedGroups = remember { mutableStateMapOf<String, Boolean>() }
 
     LaunchedEffect(groups) {
         storage = viewModel.storageBytes()
@@ -353,11 +356,11 @@ fun MangaDownloadsScreen(
                         Icon(
                             imageVector = Icons.Rounded.Refresh,
                             contentDescription = null,
-                            tint = ErumiBackground,
+                            tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Retry Failed", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                        Text("Retry Failed", color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -404,16 +407,10 @@ fun MangaDownloadsScreen(
                     items = groups,
                     key = { it.groupKey }
                 ) { group ->
-                    val expanded = expandedGroups[group.groupKey] == true
                     MangaDownloadGroupCard(
                         group = group,
-                        expanded = expanded,
-                        onToggleExpand = { expandedGroups[group.groupKey] = !expanded },
                         onClick = { onMangaClick(group.groupKey) },
-                        onDeleteClick = { groupToDelete = group },
-                        onCancelChapter = viewModel::cancelChapter,
-                        onRetryChapter = viewModel::retryChapter,
-                        onDeleteChapter = viewModel::deleteChapter
+                        onDeleteClick = { groupToDelete = group }
                     )
                 }
             }
@@ -445,7 +442,7 @@ fun MangaDownloadsScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiError)
                 ) {
-                    Text("Delete", color = Color.White)
+                    Text("Delete", color = com.erumi.nativeapp.ui.theme.ErumiOnError)
                 }
             },
             dismissButton = {
@@ -460,13 +457,8 @@ fun MangaDownloadsScreen(
 @Composable
 fun MangaDownloadGroupCard(
     group: MangaDownloadGroup,
-    expanded: Boolean,
-    onToggleExpand: () -> Unit,
     onClick: () -> Unit,
-    onDeleteClick: () -> Unit,
-    onCancelChapter: (String) -> Unit,
-    onRetryChapter: (MangaDownloadItem) -> Unit,
-    onDeleteChapter: (String) -> Unit
+    onDeleteClick: () -> Unit
 ) {
     val completedChapters = group.chapters.filter { it.status == MangaDownloadStatus.COMPLETED }
     val baseSummary = when {
@@ -558,7 +550,7 @@ fun MangaDownloadGroupCard(
                         )
                     } else if (group.failedCount > 0 && group.completedCount == 0) {
                         Text(
-                            text = "${group.failedCount} failed \u2022 Expand to retry",
+                            text = "${group.failedCount} failed \u2022 Tap to manage",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Medium),
                             color = ErumiError
                         )
@@ -572,94 +564,12 @@ fun MangaDownloadGroupCard(
                 }
             }
 
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleExpand) {
-                    Icon(
-                        imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                        contentDescription = if (expanded) "Collapse chapters" else "Show chapters",
-                        tint = ErumiSecondaryText
-                    )
-                }
-                IconButton(onClick = onDeleteClick) {
-                    Icon(
-                        imageVector = Icons.Rounded.Delete,
-                        contentDescription = "Delete All Chapters",
-                        tint = ErumiSecondaryText
-                    )
-                }
-            }
-        }
-
-        AnimatedVisibility(visible = expanded) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(ErumiElevatedSurface.copy(alpha = 0.6f))
-                    .padding(horizontal = 12.dp, vertical = 6.dp)
-            ) {
-                group.chapters.forEachIndexed { idx, ch ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = ch.chapterName,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    color = ErumiPrimaryText,
-                                    fontWeight = FontWeight.Medium
-                                ),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            val detailText = when (ch.status) {
-                                MangaDownloadStatus.COMPLETED -> "Completed"
-                                MangaDownloadStatus.DOWNLOADING -> "Downloading ${ch.progress}%"
-                                MangaDownloadStatus.QUEUED -> "Queued"
-                                MangaDownloadStatus.FAILED -> ch.error ?: "Failed"
-                                MangaDownloadStatus.PAUSED -> "Paused (${ch.progress}%)"
-                                else -> "Pending"
-                            }
-                            Text(
-                                text = detailText,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (ch.status == MangaDownloadStatus.FAILED) ErumiError else ErumiSecondaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        when (ch.status) {
-                            MangaDownloadStatus.DOWNLOADING, MangaDownloadStatus.QUEUED -> {
-                                IconButton(
-                                    onClick = { onCancelChapter(ch.id) },
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = ErumiSecondaryText, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            MangaDownloadStatus.FAILED, MangaDownloadStatus.PAUSED -> {
-                                IconButton(
-                                    onClick = { onRetryChapter(ch) },
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Rounded.Refresh, contentDescription = "Retry", tint = ErumiPrimary, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            else -> Unit
-                        }
-                        IconButton(
-                            onClick = { onDeleteChapter(ch.id) },
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(Icons.Rounded.Delete, contentDescription = "Delete chapter", tint = ErumiSecondaryText, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                    if (idx < group.chapters.lastIndex) {
-                        HorizontalDivider(color = ErumiBorder, thickness = 0.5.dp)
-                    }
-                }
+            IconButton(onClick = onDeleteClick) {
+                Icon(
+                    imageVector = Icons.Rounded.Delete,
+                    contentDescription = "Delete All Chapters",
+                    tint = ErumiSecondaryText
+                )
             }
         }
     }

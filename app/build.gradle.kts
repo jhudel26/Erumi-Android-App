@@ -26,8 +26,8 @@ android {
         applicationId = "com.erumi.nativeapp"
         minSdk = 26
         targetSdk = 34
-        versionCode = 17
-        versionName = "2.2.0"
+        versionCode = 18
+        versionName = "2.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -36,8 +36,12 @@ android {
 
         // Centralized Cloudflare R2 updater configuration (override via keystore.properties, -P flags, or CI)
         // Set UPDATE_PUBLIC_KEY (Base64 X.509 ECDSA P-256 public key or PEM) ONLY once update.json on R2 includes a matching "signature".
-        val updateManifestUrl = secretProperty("UPDATE_MANIFEST_URL", "UPDATE_MANIFEST_URL")
-            ?: "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/update.json"
+        val updateManifestUrl = (secretProperty("UPDATE_MANIFEST_URL", "UPDATE_MANIFEST_URL")
+            ?: "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/update.json")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("\r", "")
+            .replace("\n", "")
         val updatePublicKey = secretProperty("UPDATE_PUBLIC_KEY", "UPDATE_PUBLIC_KEY")
             .orEmpty()
             .replace("\\", "\\\\")
@@ -76,6 +80,16 @@ android {
             val erumiSigning = signingConfigs.getByName("Erumi")
             if (erumiSigning.storeFile != null) {
                 signingConfig = erumiSigning
+            } else {
+                val isBuildingRelease = gradle.startParameter.taskNames.any {
+                    it.contains("Release", ignoreCase = true) &&
+                        !it.contains("lint", ignoreCase = true)
+                }
+                if (isBuildingRelease) {
+                    throw GradleException(
+                        "Release signing credentials are missing. Provide keystore.properties or RELEASE_STORE_FILE/KEYSTORE_PASSWORD/KEY_ALIAS/KEY_PASSWORD env vars."
+                    )
+                }
             }
             isMinifyEnabled = true
             // Note: isShrinkResources enabled - ensure all resources are properly referenced
@@ -107,7 +121,13 @@ android {
     }
 
     composeOptions {
-        kotlinCompilerExtensionVersion = "1.5.10"
+        kotlinCompilerExtensionVersion = libs.versions.composeCompiler.get()
+    }
+
+    kapt {
+        arguments {
+            arg("room.schemaLocation", "$projectDir/schemas")
+        }
     }
 
     packaging {
@@ -123,6 +143,7 @@ android {
 
 dependencies {
     implementation(libs.androidx.core.ktx)
+    // Required to align transitive Fragment version (>=1.3.0) with androidx.activity:1.8.2 registerForActivityResult
     implementation(libs.androidx.fragment.ktx)
     implementation(libs.androidx.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -140,7 +161,6 @@ dependencies {
     // Networking & Serialization
     implementation(libs.okhttp)
     implementation(libs.okhttp.logging)
-    implementation(libs.error.prone.annotations)
     implementation(libs.gson)
     implementation(libs.jsoup)
 
@@ -152,7 +172,6 @@ dependencies {
     implementation(libs.media3.exoplayer.hls)
     implementation(libs.media3.database)
     implementation(libs.media3.ui)
-    implementation(libs.media3.session)
     implementation(libs.media3.datasource.okhttp)
 
     // Local Storage (Room DB & DataStore)
@@ -172,7 +191,7 @@ dependencies {
 
     // Unit Testing
     testImplementation(libs.junit)
-    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.7.3")
+    testImplementation(libs.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

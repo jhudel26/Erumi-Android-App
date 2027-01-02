@@ -30,7 +30,7 @@ object CoilConfig {
             .diskCachePolicy(CachePolicy.ENABLED)
             .networkCachePolicy(CachePolicy.ENABLED)
             .crossfade(true)
-            .respectCacheHeaders(false)
+            .respectCacheHeaders(true)
             .allowHardware(true)
             .build()
     }

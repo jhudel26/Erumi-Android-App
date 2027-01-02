@@ -153,7 +153,19 @@ class MangaSearchViewModel(application: Application) : AndroidViewModel(applicat
 
     private suspend fun performSearch(query: String, page: Int, reset: Boolean) {
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = null,
+                    searched = false,
+                    results = emptyList(),
+                    hasNext = false
+                )
+            }
+            return
+        }
         if (reset) {
             _uiState.update {
                 it.copy(

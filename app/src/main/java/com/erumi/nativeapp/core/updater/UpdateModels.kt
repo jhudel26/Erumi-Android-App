@@ -33,7 +33,7 @@ data class UpdateManifest(
         append(versionCode).append('\n')
         append(versionName.trim()).append('\n')
         append(apkUrl.trim()).append('\n')
-        append(sha256.trim().lowercase()).append('\n')
+        append(sha256.trim().lowercase(Locale.US)).append('\n')
         append(mandatory).append('\n')
         append(minimumSupportedVersion).append('\n')
         append(publishedAt.trim()).append('\n')
@@ -48,6 +48,18 @@ sealed class ManifestValidationResult {
 
 object UpdateManifestValidator {
     private val SHA256_REGEX = Regex("^[0-9a-fA-F]{64}$")
+
+    fun isTrustedHttpsUrl(
+        url: String,
+        allowedHosts: Set<String> = UpdateConfig.allowedHosts
+    ): Boolean {
+        val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        if (!uri.rawUserInfo.isNullOrEmpty()) return false
+        if (uri.port != -1 && uri.port != 443) return false
+        val host = uri.host?.lowercase(Locale.US).orEmpty()
+        return allowedHosts.isNotEmpty() && host in allowedHosts
+    }
 
     fun validate(
         manifest: UpdateManifest,
@@ -183,4 +195,15 @@ sealed class UpdateUiState {
         val canRetry: Boolean,
         val manifest: UpdateManifest? = null
     ) : UpdateUiState()
+
+    val isMandatoryState: Boolean
+        get() = when (this) {
+            is Available -> isMandatory
+            is Downloading -> isMandatory
+            is Verifying -> isMandatory
+            is PermissionRequired -> isMandatory
+            is ReadyToInstall -> isMandatory
+            is Error -> isMandatory
+            else -> false
+        }
 }

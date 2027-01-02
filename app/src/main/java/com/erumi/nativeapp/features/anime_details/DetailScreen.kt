@@ -151,13 +151,15 @@ fun DetailScreen(
         if (state.episodes.isEmpty()) emptyList()
         else state.episodes.chunked(EPISODE_CHUNK_SIZE)
     }
-    val visibleEpisodes = episodeChunks.getOrNull(state.selectedChunk).orEmpty()
+    val visibleEpisodes = remember(episodeChunks, state.selectedChunk) {
+        episodeChunks.getOrNull(state.selectedChunk).orEmpty().distinctBy { it.episodeNumber }
+    }
     val gridChunked = remember(visibleEpisodes) { visibleEpisodes.chunked(5) }
 
     // Resolve images for the anime without flashing placeholders if poster/banner already exist
-    var resolvedBanner by remember { mutableStateOf<String?>(null) }
-    var resolvedPoster by remember { mutableStateOf<String?>(null) }
-    var isLoadingImages by remember { mutableStateOf(false) }
+    var resolvedBanner by remember(state.anime?.id) { mutableStateOf<String?>(null) }
+    var resolvedPoster by remember(state.anime?.id) { mutableStateOf<String?>(null) }
+    var isLoadingImages by remember(state.anime?.id) { mutableStateOf(false) }
 
     LaunchedEffect(state.anime?.id) {
         state.anime?.let { anime ->
@@ -200,7 +202,11 @@ fun DetailScreen(
                             .clip(CircleShape)
                             .background(if (showStickyTopBar) ErumiElevatedSurface else Color.Black.copy(alpha = 0.6f))
                     ) {
-                        Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ErumiPrimaryText)
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = if (showStickyTopBar) ErumiPrimaryText else Color.White
+                        )
                     }
                 },
                 actions = {
@@ -216,7 +222,7 @@ fun DetailScreen(
                                 .clip(CircleShape)
                                 .background(ErumiPrimary)
                         ) {
-                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Quick Play", tint = ErumiBackground)
+                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = "Quick Play", tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary)
                         }
                     }
                     IconButton(
@@ -229,14 +235,14 @@ fun DetailScreen(
                         Icon(
                             imageVector = if (state.isInWatchlist) Icons.Default.BookmarkAdded else Icons.Default.BookmarkBorder,
                             contentDescription = "Watchlist",
-                            tint = if (state.isInWatchlist) ErumiPrimary else ErumiPrimaryText
+                            tint = if (state.isInWatchlist) ErumiPrimary else if (showStickyTopBar) ErumiPrimaryText else Color.White
                         )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = topBarContainerColor)
             )
         }
-    ) { _ ->
+    ) { innerPadding ->
         val anime = state.anime
 
         if (anime == null && state.isLoading) {
@@ -255,7 +261,12 @@ fun DetailScreen(
                         modifier = Modifier
                             .fillMaxSize()
                             .navigationBarsPadding(),
-                        contentPadding = PaddingValues(bottom = if (isSelectionMode) 96.dp else 24.dp)
+                        contentPadding = PaddingValues(
+                            bottom = maxOf(
+                                if (isSelectionMode) 96.dp else 24.dp,
+                                innerPadding.calculateBottomPadding()
+                            )
+                        )
                     ) {
                 // 1. Header Banner + Overlapping Poster & Title
                 item {
@@ -450,13 +461,13 @@ fun DetailScreen(
                                 .fillMaxWidth()
                                 .height(48.dp)
                         ) {
-                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = ErumiBackground)
+                            Icon(imageVector = Icons.Default.PlayArrow, contentDescription = null, tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
                                 text = buttonText,
                                 style = MaterialTheme.typography.bodyLarge.copy(
                                     fontWeight = FontWeight.Bold,
-                                    color = ErumiBackground
+                                    color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 )
                             )
                         }
@@ -524,9 +535,12 @@ fun DetailScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                             Spacer(modifier = Modifier.height(8.dp))
+                            val uniqueRelations = remember(anime.relations) {
+                                anime.relations.distinctBy { "${it.id}_${it.relationType}_${it.title}" }
+                            }
                             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                 items(
-                                    items = anime.relations,
+                                    items = uniqueRelations,
                                     key = { "${it.id}_${it.relationType}_${it.title}" }
                                 ) { rel ->
                                     Surface(
@@ -563,7 +577,10 @@ fun DetailScreen(
                                 .filter { it.episodeNumber > startAfter }
                                 .filter {
                                     val st = state.downloadsMap[it.episodeNumber]?.status
-                                    st != DownloadStatus.COMPLETED && st != DownloadStatus.DOWNLOADING && st != DownloadStatus.PENDING
+                                    st != DownloadStatus.COMPLETED &&
+                                        st != DownloadStatus.DOWNLOADING &&
+                                        st != DownloadStatus.QUEUED &&
+                                        st != DownloadStatus.PENDING
                                 }
                                 .take(5)
                                 .map { it.episodeNumber }
@@ -636,13 +653,13 @@ fun DetailScreen(
                                             Icon(
                                                 imageVector = Icons.Default.Checklist,
                                                 contentDescription = "Batch select",
-                                                tint = if (isSelectionMode) ErumiBackground else ErumiSecondaryText,
+                                                tint = if (isSelectionMode) com.erumi.nativeapp.ui.theme.ErumiOnPrimary else ErumiSecondaryText,
                                                 modifier = Modifier.size(14.dp)
                                             )
                                             Text(
                                                 text = if (isSelectionMode) "Done" else "Select",
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (isSelectionMode) ErumiBackground else ErumiSecondaryText
+                                                color = if (isSelectionMode) com.erumi.nativeapp.ui.theme.ErumiOnPrimary else ErumiSecondaryText
                                             )
                                         }
                                     }
@@ -686,7 +703,7 @@ fun DetailScreen(
                                         label = { Text("$start–$end") },
                                         colors = FilterChipDefaults.filterChipColors(
                                             selectedContainerColor = ErumiPrimary,
-                                            selectedLabelColor = ErumiBackground
+                                            selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                         )
                                     )
                                 }
@@ -818,7 +835,7 @@ fun DetailScreen(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         if (isSelected) {
-                                            Icon(Icons.Default.Check, contentDescription = null, tint = ErumiBackground, modifier = Modifier.size(14.dp))
+                                            Icon(Icons.Default.Check, contentDescription = null, tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, modifier = Modifier.size(14.dp))
                                         }
                                     }
                                     Spacer(modifier = Modifier.width(10.dp))
@@ -831,7 +848,7 @@ fun DetailScreen(
                                         text = ep.episodeNumber.toString(),
                                         style = MaterialTheme.typography.labelMedium.copy(
                                             fontWeight = FontWeight.Bold,
-                                            color = if (isCurrent) ErumiBackground else ErumiPrimaryText
+                                            color = if (isCurrent) com.erumi.nativeapp.ui.theme.ErumiOnPrimary else ErumiPrimaryText
                                         ),
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
@@ -878,7 +895,7 @@ fun DetailScreen(
                                             )
                                         }
                                     }
-                                    DownloadStatus.DOWNLOADING, DownloadStatus.PENDING -> {
+                                    DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.PENDING -> {
                                         Box(
                                             modifier = Modifier.size(36.dp),
                                             contentAlignment = Alignment.Center
@@ -1101,7 +1118,7 @@ private fun EpisodeGridItem(
                     style = MaterialTheme.typography.labelMedium.copy(
                         fontWeight = FontWeight.Bold,
                         color = when {
-                            isCurrent -> ErumiBackground
+                            isCurrent -> com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             isWatched -> ErumiMuted
                             else -> ErumiPrimaryText
                         }
@@ -1121,6 +1138,7 @@ private fun EpisodeGridItem(
                     )
                 }
                 com.erumi.nativeapp.domain.model.DownloadStatus.DOWNLOADING,
+                com.erumi.nativeapp.domain.model.DownloadStatus.QUEUED,
                 com.erumi.nativeapp.domain.model.DownloadStatus.PENDING -> {
                     CircularProgressIndicator(
                         progress = { (download.progress.toFloat() / 100f).coerceIn(0f, 1f) },

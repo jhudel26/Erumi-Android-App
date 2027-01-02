@@ -45,9 +45,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.erumi.nativeapp.shared.navigation.BaseScreen
-import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
-import com.erumi.nativeapp.shared.ui.tour.tourHighlight
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiBorder
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
 import com.erumi.nativeapp.ui.theme.ErumiSurface
@@ -74,8 +74,8 @@ fun MediaBottomNavBar(
                 .background(
                     androidx.compose.ui.graphics.Brush.verticalGradient(
                         0f to Color.Transparent,
-                        0.45f to Color.Black.copy(alpha = 0.65f),
-                        1f to Color.Black.copy(alpha = 0.88f)
+                        0.45f to ErumiBackground.copy(alpha = 0.72f),
+                        1f to ErumiBackground.copy(alpha = 0.94f)
                     )
                 )
                 .navigationBarsPadding()
@@ -85,14 +85,13 @@ fun MediaBottomNavBar(
             Surface(
                 shape = RoundedCornerShape(28.dp),
                 color = ErumiSurface.copy(alpha = 0.96f),
-                shadowElevation = 20.dp,
-                tonalElevation = 8.dp,
+                shadowElevation = 16.dp,
+                tonalElevation = 6.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .tourHighlight(TourTargetKey.HOME_SWITCH)
                     .border(
                         width = 0.75.dp,
-                        color = Color.White.copy(alpha = 0.09f),
+                        color = ErumiBorder.copy(alpha = 0.75f),
                         shape = RoundedCornerShape(28.dp)
                     )
             ) {
@@ -122,7 +121,7 @@ fun MediaBottomNavBar(
                             label = "navPillColor"
                         )
 
-                        val showDownloadsBadge = (screen.route == "downloads" || screen.route == "watchlist") && downloadsBadgeCount > 0
+                        val showDownloadsBadge = (screen.route == "downloads" || screen.route == "manga_downloads" || screen.route == "watchlist") && downloadsBadgeCount > 0
 
                         Column(
                             modifier = Modifier
@@ -168,7 +167,7 @@ fun MediaBottomNavBar(
                                     ) {
                                         Text(
                                             text = if (downloadsBadgeCount > 99) "99+" else downloadsBadgeCount.toString(),
-                                            color = ErumiBackground,
+                                            color = ErumiOnPrimary,
                                             fontSize = 8.sp,
                                             fontWeight = FontWeight.ExtraBold,
                                             lineHeight = 9.sp

@@ -95,13 +95,13 @@ class UpdateChecker(
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (throwable: Throwable) {
-            val msg = when (throwable) {
+        } catch (e: Exception) {
+            val msg = when (e) {
                 is IOException -> "Unable to reach update server. Check your internet connection."
-                else -> "Failed to check for updates: ${throwable.message ?: throwable.javaClass.simpleName}"
+                else -> "Failed to check for updates: ${e.message ?: e.javaClass.simpleName}"
             }
-            Log.w(UpdateConfig.TAG, "Update check failed: ${throwable.message}", throwable)
-            UpdateCheckResult.Error(msg, throwable)
+            Log.w(UpdateConfig.TAG, "Update check failed: ${e.message}", e)
+            UpdateCheckResult.Error(msg, e)
         }
     }
 

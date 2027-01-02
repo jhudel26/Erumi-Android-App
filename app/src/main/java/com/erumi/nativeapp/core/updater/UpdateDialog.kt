@@ -165,7 +165,7 @@ fun UpdateDialogHost(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TealPrimary,
-                                    contentColor = BgMain
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -258,7 +258,7 @@ fun UpdateDialogHost(
                                 onClick = { onStartInAppUpdate(state.manifest, state.isMandatory) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TealPrimary,
-                                    contentColor = BgMain
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -380,7 +380,7 @@ fun UpdateDialogHost(
                                 onClick = onRequestInstallPermission,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TealPrimary,
-                                    contentColor = BgMain
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -416,7 +416,7 @@ fun UpdateDialogHost(
                                 onClick = { onInstallVerifiedApk(state.manifest, state.apkFile, state.isMandatory) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TealPrimary,
-                                    contentColor = BgMain
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -508,7 +508,7 @@ private fun UpdateHeader(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = BgMain,
+                    tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                     modifier = Modifier.size(13.dp)
                 )
             }

@@ -187,7 +187,10 @@ class ManganatoSource(
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato details", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato details", it)
+            }
         )
     }
 
@@ -201,7 +204,10 @@ class ManganatoSource(
             parseChaptersFromDoc(doc, slug)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato chapters", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato chapters", it)
+            }
         )
     }
 
@@ -222,7 +228,10 @@ class ManganatoSource(
             }
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato pages", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato pages", it)
+            }
         )
     }
 
@@ -239,7 +248,10 @@ class ManganatoSource(
             MangaPagedResult(items, hasNext)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato manga list", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato manga list", it)
+            }
         )
     }
 

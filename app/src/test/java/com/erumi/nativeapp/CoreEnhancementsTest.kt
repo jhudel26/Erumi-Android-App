@@ -81,4 +81,59 @@ class CoreEnhancementsTest {
         assertEquals(normalVideoData.size, bytesRead)
         assertEquals(0x47.toByte(), readBuffer[0])
     }
+
+    @Test
+    fun testDisguiseHeaderDataSourceHandlesSmallChunksAndZeroReads() {
+        val pngHeader = byteArrayOf(
+            0x89.toByte(), 0x50.toByte(), 0x4E.toByte(), 0x47.toByte(),
+            0x0D, 0x0A, 0x1A, 0x0A,
+            0x49, 0x45, 0x4E, 0x44,
+            0x00, 0x00, 0x00, 0x00
+        )
+        val payload = byteArrayOf(0x47, 0x11, 0x22, 0x33)
+        val fullData = pngHeader + payload
+        var offset = 0
+
+        val mockUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = fullData.size.toLong()
+            override fun getUri(): Uri? = null
+            override fun close() {}
+            override fun read(buffer: ByteArray, off: Int, len: Int): Int {
+                if (offset >= fullData.size) return androidx.media3.common.C.RESULT_END_OF_INPUT
+                val chunk = minOf(3, fullData.size - offset, len)
+                System.arraycopy(fullData, offset, buffer, off, chunk)
+                offset += chunk
+                return chunk
+            }
+        }
+
+        val ds = DisguiseHeaderDataSource(mockUpstream)
+        ds.open(DataSpec(Uri.EMPTY))
+        val out = ByteArray(16)
+        var total = 0
+        while (true) {
+            val r = ds.read(out, total, out.size - total)
+            if (r == androidx.media3.common.C.RESULT_END_OF_INPUT) break
+            total += r
+        }
+        assertEquals(payload.size, total)
+        assertEquals(0x47.toByte(), out[0])
+        assertEquals(0x33.toByte(), out[3])
+    }
+
+    @Test
+    fun testDisguiseHeaderDataSourceExitsOnRepeatedZeroReads() {
+        val mockUpstream = object : DataSource {
+            override fun addTransferListener(transferListener: TransferListener) {}
+            override fun open(dataSpec: DataSpec): Long = -1L
+            override fun getUri(): Uri? = null
+            override fun close() {}
+            override fun read(buffer: ByteArray, off: Int, len: Int): Int = 0
+        }
+        val ds = DisguiseHeaderDataSource(mockUpstream)
+        ds.open(DataSpec(Uri.EMPTY))
+        val bytes = ds.read(ByteArray(16), 0, 16)
+        assertEquals(0, bytes)
+    }
 }

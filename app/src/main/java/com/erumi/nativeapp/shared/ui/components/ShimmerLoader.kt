@@ -42,6 +42,7 @@ import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiCardBg
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
+import com.erumi.nativeapp.ui.theme.ErumiScrim
 
 enum class ShimmerType {
     HOME,
@@ -387,7 +388,7 @@ fun ShimmerDetails(
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    Color.Black.copy(alpha = 0.4f),
+                                    ErumiScrim.copy(alpha = 0.25f),
                                     Color.Transparent,
                                     ErumiBackground
                                 )

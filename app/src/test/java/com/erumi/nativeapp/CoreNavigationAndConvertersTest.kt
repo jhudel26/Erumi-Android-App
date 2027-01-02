@@ -54,4 +54,13 @@ class CoreNavigationAndConvertersTest {
         assertFalse(isRouteHidden("home", hidden))
         assertFalse(isRouteHidden(null, hidden))
     }
+
+    @Test
+    fun `NavArgCodec handles null, sentinel, and empty string lists`() {
+        assertEquals("", NavArgCodec.decode(null))
+        assertEquals("", NavArgCodec.decode("_"))
+        assertEquals("", NavArgCodec.decode(""))
+        val converters = DatabaseConverters()
+        assertEquals(emptyList<String>(), converters.toStringList(converters.fromStringList(emptyList())))
+    }
 }

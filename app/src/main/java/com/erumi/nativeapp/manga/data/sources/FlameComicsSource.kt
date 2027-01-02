@@ -255,7 +255,11 @@ class FlameComicsSource(
                             ?: pageObj.get("image_url")?.asStringOrNull()
                             ?: pageObj.get("src")?.asStringOrNull()
                         if (!url.isNullOrBlank()) {
-                            val fullUrl = if (url.startsWith("http")) url else "$CDN_BASE$url"
+                            val fullUrl = when {
+                                url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true) -> url
+                                url.startsWith("/") -> "$CDN_BASE$url"
+                                else -> "$CDN_BASE/$url"
+                            }
                             pages.add(MangaPage(index = index, imageUrl = fullUrl))
                         }
                     }
@@ -269,7 +273,11 @@ class FlameComicsSource(
                     pageUrls.forEachIndexed { index, urlEl ->
                         val url = urlEl.asStringOrNull()
                         if (!url.isNullOrBlank()) {
-                            val fullUrl = if (url.startsWith("http")) url else "$CDN_BASE$url"
+                            val fullUrl = when {
+                                url.startsWith("https://", ignoreCase = true) || url.startsWith("http://", ignoreCase = true) -> url
+                                url.startsWith("/") -> "$CDN_BASE$url"
+                                else -> "$CDN_BASE/$url"
+                            }
                             pages.add(MangaPage(index = index, imageUrl = fullUrl))
                         }
                     }

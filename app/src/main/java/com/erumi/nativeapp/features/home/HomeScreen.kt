@@ -27,7 +27,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
-import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -64,13 +64,15 @@ import com.erumi.nativeapp.shared.ui.components.SectionHeader
 import com.erumi.nativeapp.shared.ui.components.ShimmerLoader
 import com.erumi.nativeapp.shared.ui.components.ShimmerType
 import com.erumi.nativeapp.shared.ui.components.UnifiedHeroCarousel
-import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
-import com.erumi.nativeapp.shared.ui.tour.tourHighlight
 import com.erumi.nativeapp.ui.components.ErrorView
 import com.erumi.nativeapp.ui.components.PressScale
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiBorder
+import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
+import com.erumi.nativeapp.ui.theme.ErumiScrim
 
 private sealed interface UnifiedContinueEntry {
     val sortTime: Long
@@ -103,10 +105,12 @@ fun HomeScreen(
     ) -> Unit = { _, _, _, _, _, _, _, _ -> },
     onSeeAllAnime: () -> Unit = {},
     onSeeAllManhua: () -> Unit = {},
+    onNotificationsClick: () -> Unit = {},
     onHistoryClick: () -> Unit = {},
     onGoToDownloads: () -> Unit = {},
     onSearchClick: () -> Unit = {},
     activeDownloadsCount: Int = 0,
+    unreadNotificationsCount: Int = 0,
     viewModel: HomeViewModel = viewModel(),
     mangaViewModel: MangaHomeViewModel = viewModel()
 ) {
@@ -264,12 +268,10 @@ fun HomeScreen(
                         if (animeState.popularAnime.isNotEmpty()) {
                             item(key = "home_trending_anime") {
                                 Column {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        SectionHeader(
-                                            title = "Trending Anime",
-                                            onSeeAllClick = onSeeAllAnime
-                                        )
-                                    }
+                                    SectionHeader(
+                                        title = "Trending Anime",
+                                        onSeeAllClick = onSeeAllAnime
+                                    )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     val uniquePopularAnime = remember(animeState.popularAnime) {
                                         animeState.popularAnime.distinctBy { it.id.ifBlank { it.title } }
@@ -293,18 +295,19 @@ fun HomeScreen(
                         if (mangaState.popular.isNotEmpty()) {
                             item(key = "home_popular_manhua") {
                                 Column {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        SectionHeader(
-                                            title = "Popular Manhua",
-                                            onSeeAllClick = onSeeAllManhua
-                                        )
-                                    }
+                                    SectionHeader(
+                                        title = "Popular Manhua",
+                                        onSeeAllClick = onSeeAllManhua
+                                    )
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    val uniquePopularManga = remember(mangaState.popular) {
+                                        mangaState.popular.distinctBy { it.id.ifBlank { it.url } }.take(18)
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(mangaState.popular.take(18), key = { "mp_${it.id}" }) { manga ->
+                                        items(uniquePopularManga, key = { "mp_${it.id.ifBlank { it.url }}" }) { manga ->
                                             MediaPosterCard(manga = manga, onClick = { onMangaClick(manga) })
                                         }
                                     }
@@ -316,12 +319,10 @@ fun HomeScreen(
                         if (animeState.latestReleases.isNotEmpty()) {
                             item(key = "home_latest_anime") {
                                 Column {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        SectionHeader(
-                                            title = "Latest Anime Releases",
-                                            onSeeAllClick = onSeeAllAnime
-                                        )
-                                    }
+                                    SectionHeader(
+                                        title = "Latest Anime Releases",
+                                        onSeeAllClick = onSeeAllAnime
+                                    )
                                     Spacer(modifier = Modifier.height(10.dp))
                                     val uniqueLatestAnime = remember(animeState.latestReleases) {
                                         animeState.latestReleases.distinctBy { it.id.ifBlank { it.title } }
@@ -345,18 +346,19 @@ fun HomeScreen(
                         if (mangaState.recentlyUpdated.isNotEmpty()) {
                             item(key = "home_recent_manhua") {
                                 Column {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        SectionHeader(
-                                            title = "Recently Updated Manhua",
-                                            onSeeAllClick = onSeeAllManhua
-                                        )
-                                    }
+                                    SectionHeader(
+                                        title = "Recently Updated Manhua",
+                                        onSeeAllClick = onSeeAllManhua
+                                    )
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    val uniqueRecentManga = remember(mangaState.recentlyUpdated) {
+                                        mangaState.recentlyUpdated.distinctBy { it.id.ifBlank { it.url } }.take(18)
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(mangaState.recentlyUpdated.take(18), key = { "mr_${it.id}" }) { manga ->
+                                        items(uniqueRecentManga, key = { "mr_${it.id.ifBlank { it.url }}" }) { manga ->
                                             MediaPosterCard(manga = manga, onClick = { onMangaClick(manga) })
                                         }
                                     }
@@ -368,15 +370,16 @@ fun HomeScreen(
                         if (mangaState.library.isNotEmpty()) {
                             item(key = "home_library_manhua") {
                                 Column {
-                                    Box(modifier = Modifier.padding(horizontal = 16.dp)) {
-                                        SectionHeader(title = "From Your Library")
-                                    }
+                                    SectionHeader(title = "From Your Library")
                                     Spacer(modifier = Modifier.height(10.dp))
+                                    val uniqueLibraryManga = remember(mangaState.library) {
+                                        mangaState.library.distinctBy { it.mangaId }
+                                    }
                                     LazyRow(
                                         contentPadding = PaddingValues(horizontal = 16.dp),
                                         horizontalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        items(mangaState.library, key = { "ml_${it.mangaId}" }) { item ->
+                                        items(uniqueLibraryManga, key = { "ml_${it.mangaId}" }) { item ->
                                             PressScale(
                                                 onClick = { onLibraryClick(item) },
                                                 modifier = Modifier.width(130.dp)
@@ -415,9 +418,10 @@ fun HomeScreen(
         HomeFloatingTopBar(
             isScrolled = isScrolled,
             activeDownloadsCount = activeDownloadsCount,
+            unreadNotificationsCount = unreadNotificationsCount,
+            onNotificationsClick = onNotificationsClick,
             onSearchClick = onSearchClick,
             onDownloadsClick = onGoToDownloads,
-            onHistoryClick = onHistoryClick,
             modifier = Modifier.align(Alignment.TopCenter)
         )
     }
@@ -427,29 +431,33 @@ fun HomeScreen(
 private fun HomeFloatingTopBar(
     isScrolled: Boolean,
     activeDownloadsCount: Int,
+    unreadNotificationsCount: Int,
+    onNotificationsClick: () -> Unit,
     onSearchClick: () -> Unit,
     onDownloadsClick: () -> Unit,
-    onHistoryClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val barBg by animateColorAsState(
-        targetValue = if (isScrolled) ErumiBackground.copy(alpha = 0.90f) else Color.Transparent,
+        targetValue = if (isScrolled) ErumiBackground.copy(alpha = 0.92f) else Color.Transparent,
         label = "homeTopBarBg"
     )
-    val buttonBg = if (isScrolled) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.42f)
+    val buttonBg = if (isScrolled) ErumiElevatedSurface else ErumiScrim.copy(alpha = 0.52f)
+    val buttonBorder = if (isScrolled) ErumiBorder.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.18f)
+    val buttonTint = if (isScrolled) ErumiPrimaryText else Color.White
+    val brandTextColor = if (isScrolled) ErumiPrimaryText else ErumiPrimaryText
 
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(barBg)
             .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             AsyncImage(
                 model = R.drawable.app_icon,
@@ -464,29 +472,65 @@ private fun HomeFloatingTopBar(
                     fontWeight = FontWeight.ExtraBold,
                     letterSpacing = 1.4.sp
                 ),
-                color = ErumiPrimaryText
+                color = brandTextColor
             )
         }
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Box(contentAlignment = Alignment.TopEnd) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(38.dp)
                         .clip(CircleShape)
                         .background(buttonBg)
-                        .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                        .border(0.75.dp, buttonBorder, CircleShape)
+                        .clickable(onClick = onNotificationsClick),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Notifications,
+                        contentDescription = "Notifications",
+                        tint = buttonTint,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                if (unreadNotificationsCount > 0) {
+                    Box(
+                        modifier = Modifier
+                            .offset(x = 3.dp, y = (-3).dp)
+                            .clip(CircleShape)
+                            .background(ErumiPrimary)
+                            .padding(horizontal = 4.5.dp, vertical = 1.dp)
+                    ) {
+                        Text(
+                            text = if (unreadNotificationsCount > 99) "99+" else unreadNotificationsCount.toString(),
+                            color = ErumiOnPrimary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            lineHeight = 10.sp
+                        )
+                    }
+                }
+            }
+
+            Box(contentAlignment = Alignment.TopEnd) {
+                Box(
+                    modifier = Modifier
+                        .size(38.dp)
+                        .clip(CircleShape)
+                        .background(buttonBg)
+                        .border(0.75.dp, buttonBorder, CircleShape)
                         .clickable(onClick = onDownloadsClick),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Download,
                         contentDescription = "Downloads",
-                        tint = ErumiPrimaryText,
-                        modifier = Modifier.size(20.dp)
+                        tint = buttonTint,
+                        modifier = Modifier.size(19.dp)
                     )
                 }
                 if (activeDownloadsCount > 0) {
@@ -499,7 +543,7 @@ private fun HomeFloatingTopBar(
                     ) {
                         Text(
                             text = activeDownloadsCount.toString(),
-                            color = ErumiBackground,
+                            color = ErumiOnPrimary,
                             fontSize = 9.sp,
                             fontWeight = FontWeight.ExtraBold,
                             lineHeight = 10.sp
@@ -510,36 +554,18 @@ private fun HomeFloatingTopBar(
 
             Box(
                 modifier = Modifier
-                    .size(40.dp)
+                    .size(38.dp)
                     .clip(CircleShape)
                     .background(buttonBg)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .clickable(onClick = onHistoryClick),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.History,
-                    contentDescription = "History",
-                    tint = ErumiPrimaryText,
-                    modifier = Modifier.size(20.dp)
-                )
-            }
-
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(buttonBg)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.14f), CircleShape)
-                    .tourHighlight(TourTargetKey.HOME_SEARCH)
+                    .border(0.75.dp, buttonBorder, CircleShape)
                     .clickable(onClick = onSearchClick),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Search,
                     contentDescription = "Search",
-                    tint = ErumiPrimaryText,
-                    modifier = Modifier.size(20.dp)
+                    tint = buttonTint,
+                    modifier = Modifier.size(19.dp)
                 )
             }
         }

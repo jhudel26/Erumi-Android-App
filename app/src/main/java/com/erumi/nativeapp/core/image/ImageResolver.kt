@@ -144,8 +144,10 @@ class ImageResolver(private val context: Context) {
 
             val normalizedBanner = normalizeImageUrl(anime.banner)
             if (isValidImageUrl(normalizedBanner)) {
-                val safePoster = normalizeImageUrl(anime.poster)?.takeIf { isValidImageUrl(it) }
-                cacheImage(cacheKey, safePoster, normalizedBanner, "allanime")
+                val existingPoster = normalizeImageUrl(cachedImage?.resolvedPosterUrl)?.takeIf { isValidImageUrl(it) }
+                val safePoster = existingPoster ?: normalizeImageUrl(anime.poster)?.takeIf { isValidImageUrl(it) }
+                val source = cachedImage?.source ?: "allanime"
+                cacheImage(cacheKey, safePoster, normalizedBanner, source)
                 deferred.complete(normalizedBanner)
                 return@withContext normalizedBanner
             }

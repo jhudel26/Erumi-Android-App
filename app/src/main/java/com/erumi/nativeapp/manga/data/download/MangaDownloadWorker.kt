@@ -189,18 +189,32 @@ class MangaDownloadWorker(
     }
 
     private fun downloadImage(url: String, dir: File, index: Int, referer: String): Boolean {
+        if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) {
+            return false
+        }
+        repeat(3) { attempt ->
+            if (isStopped) return false
+            if (downloadImageOnce(url, dir, index, referer)) return true
+            if (attempt < 2 && !isStopped) {
+                runCatching { Thread.sleep(500L * (attempt + 1)) }
+            }
+        }
+        return false
+    }
+
+    private fun downloadImageOnce(url: String, dir: File, index: Int, referer: String): Boolean {
         val tmpFile = File(dir, "%03d.tmp".format(index))
         return runCatching {
             val resolvedReferer = MangaHttpClient.refererForImageUrl(url) ?: referer
             val request = Request.Builder()
                 .url(url)
-                .header("User-Agent", MangaHttpClient.USER_AGENT)
+                .header("User-Agent", MangaHttpClient.userAgentForImageUrl(url))
                 .header("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
                 .header("Referer", resolvedReferer)
                 .build()
             MangaHttpClient.client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) return false
-                val contentType = response.header("Content-Type")?.lowercase().orEmpty()
+                val contentType = response.header("Content-Type")?.lowercase(Locale.US).orEmpty()
                 if (contentType.isNotBlank() && !contentType.startsWith("image/") && !contentType.contains("octet-stream")) {
                     return false
                 }

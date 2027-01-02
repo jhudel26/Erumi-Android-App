@@ -124,7 +124,7 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             val list = mutableListOf<Anime>()
             for (elem in mediaList) {
                 if (elem.isJsonObject) {
-                    list.add(parseMediaToAnime(elem.asJsonObject))
+                    parseMediaToAnime(elem.asJsonObject)?.let { list.add(it) }
                 }
             }
             list
@@ -336,7 +336,7 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
         media: JsonObject,
         includeRelations: Boolean = false,
         fallbackTitle: String = "Unknown"
-    ): Anime {
+    ): Anime? {
         val tObj = media.get("title")?.takeIf { it.isJsonObject }?.asJsonObject
         val english = tObj?.get("english").asStringOrNull()
         val romaji = tObj?.get("romaji").asStringOrNull()
@@ -388,8 +388,9 @@ class AniListSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 }
         }
 
+        val mediaId = media.get("id").asIntOrNull() ?: return null
         return Anime(
-            id = "anilist-${media.get("id").asIntOrNull() ?: 0}",
+            id = "anilist-$mediaId",
             title = title,
             englishName = english,
             romajiName = romaji,

@@ -90,7 +90,6 @@ fun DownloadsScreen(
 
     var filterMode by rememberSaveable { mutableStateOf(DownloadsMediaFilter.ALL) }
     var mangaStorageBytes by remember { mutableLongStateOf(0L) }
-    val expandedMangaIds = remember { mutableStateMapOf<String, Boolean>() }
 
     var animeGroupToDelete by remember { mutableStateOf<AnimeDownloadGroup?>(null) }
     var mangaGroupToDelete by remember { mutableStateOf<MangaDownloadGroup?>(null) }
@@ -358,16 +357,10 @@ fun DownloadsScreen(
                         items = mangaGroups,
                         key = { "manga_grp_${it.groupKey}" }
                     ) { group ->
-                        val expanded = expandedMangaIds[group.groupKey] == true
                         MangaDownloadGroupCard(
                             group = group,
-                            expanded = expanded,
-                            onToggleExpand = { expandedMangaIds[group.groupKey] = !expanded },
                             onClick = { onMangaClick(group.groupKey) },
-                            onDeleteClick = { mangaGroupToDelete = group },
-                            onCancelChapter = { mangaViewModel.cancelChapter(it) },
-                            onRetryChapter = { mangaViewModel.retryChapter(it) },
-                            onDeleteChapter = { mangaViewModel.deleteChapter(it) }
+                            onDeleteClick = { mangaGroupToDelete = group }
                         )
                     }
                 }

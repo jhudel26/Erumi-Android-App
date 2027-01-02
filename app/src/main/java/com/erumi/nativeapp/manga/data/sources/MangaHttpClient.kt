@@ -17,6 +17,19 @@ object MangaHttpClient {
     const val USER_AGENT =
         "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.6367.179 Mobile Safari/537.36"
 
+    // MangaDex edge challenges spoofed mobile Chrome UAs on uploads.mangadex.org (HTTP 302 -> /edge/challenge),
+    // while honest app User-Agents receive HTTP 200 image responses directly.
+    const val MANGADEX_USER_AGENT = "ErumiNative/2.3.0 (Android; mobile)"
+
+    fun isMangaDexHost(url: String): Boolean {
+        val host = runCatching { URI(url).host?.lowercase(Locale.US) }.getOrNull() ?: return false
+        return host == "mangadex.org" || host.endsWith(".mangadex.org") ||
+            host == "mangadex.network" || host.endsWith(".mangadex.network")
+    }
+
+    fun userAgentForImageUrl(url: String): String =
+        if (isMangaDexHost(url)) MANGADEX_USER_AGENT else USER_AGENT
+
     /**
      * Resolves the required `Referer` header for manga CDN/image URLs so Coil and
      * offline chapter downloads share one source of truth.
@@ -25,16 +38,30 @@ object MangaHttpClient {
         val host = runCatching { URI(url).host?.lowercase(Locale.US) }.getOrNull()
         if (host.isNullOrBlank()) return null
         return when {
-            "2xstorage" in host || "manganato" in host || "manganelo" in host ||
-                "readmanganato" in host || "natomanga" in host || "nelomanga" in host -> "https://www.manganato.gg/"
-            "manhuaplus" in host -> "https://manhuaplus.org/"
-            "asurascans" in host -> "https://asurascans.com/"
-            host == "asura.gg" || host.endsWith(".asura.gg") || "asuracomic" in host -> "https://asuracomic.net/"
-            "flamecomics" in host || "flamescans" in host -> "https://flamecomics.xyz/"
+            host == "2xstorage.com" || host.endsWith(".2xstorage.com") ||
+                host == "manganato.gg" || host.endsWith(".manganato.gg") ||
+                host == "manganato.com" || host.endsWith(".manganato.com") ||
+                host == "manganelo.com" || host.endsWith(".manganelo.com") ||
+                host == "readmanganato.com" || host.endsWith(".readmanganato.com") ||
+                host == "natomanga.com" || host.endsWith(".natomanga.com") ||
+                host == "nelomanga.net" || host.endsWith(".nelomanga.net") ||
+                "2xstorage" in host || "manganato" in host || "natomanga" in host || "nelomanga" in host -> "https://www.manganato.gg/"
+            host == "manhuaplus.org" || host.endsWith(".manhuaplus.org") ||
+                host == "manhuaplus.com" || host.endsWith(".manhuaplus.com") -> "https://manhuaplus.org/"
+            host == "asurascans.com" || host.endsWith(".asurascans.com") -> "https://asurascans.com/"
+            host == "asura.gg" || host.endsWith(".asura.gg") ||
+                host == "asuracomic.net" || host.endsWith(".asuracomic.net") -> "https://asuracomic.net/"
+            host == "flamecomics.xyz" || host.endsWith(".flamecomics.xyz") ||
+                host == "flamecomics.com" || host.endsWith(".flamecomics.com") ||
+                host == "flamescans.org" || host.endsWith(".flamescans.org") -> "https://flamecomics.xyz/"
             host == "manhuascan.us" || host.endsWith(".manhuascan.us") -> "https://manhuascan.us/"
-            "manhuascan" in host || "manhuaus" in host -> "https://manhuascan.io/"
-            "elftoon" in host -> "https://elftoon.net/"
-            "mangadex" in host -> "https://mangadex.org/"
+            host == "manhuascan.io" || host.endsWith(".manhuascan.io") ||
+                host == "manhuaus.com" || host.endsWith(".manhuaus.com") ||
+                host == "manhuaus.org" || host.endsWith(".manhuaus.org") -> "https://manhuascan.io/"
+            host == "elftoon.net" || host.endsWith(".elftoon.net") ||
+                host == "elftoon.com" || host.endsWith(".elftoon.com") -> "https://elftoon.net/"
+            host == "mangadex.org" || host.endsWith(".mangadex.org") ||
+                host == "mangadex.network" || host.endsWith(".mangadex.network") -> "https://mangadex.org/"
             else -> null
         }
     }
@@ -47,7 +74,7 @@ object MangaHttpClient {
             .readTimeout(60, TimeUnit.SECONDS)
             .writeTimeout(30, TimeUnit.SECONDS)
             .followRedirects(true)
-            .followSslRedirects(true)
+            .followSslRedirects(false)
             .addInterceptor { chain ->
                 val original = chain.request()
                 val reqBuilder = original.newBuilder()

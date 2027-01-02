@@ -145,21 +145,22 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
             for (elem in edges) {
                 if (!elem.isJsonObject) continue
                 val edge = elem.asJsonObject
-                val idRaw = edge.get("_id")?.takeIf { !it.isJsonNull }?.asString ?: continue
-                val title = edge.get("englishName")?.takeIf { !it.isJsonNull }?.asString
-                    ?: edge.get("name")?.takeIf { !it.isJsonNull }?.asString ?: continue
+                val idRaw = edge.get("_id")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() } ?: continue
+                val englishRaw = edge.get("englishName")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+                val romajiRaw = edge.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.takeIf { it.isNotBlank() }
+                val title = englishRaw ?: romajiRaw ?: continue
 
                 val avail = edge.get("availableEpisodes")?.takeIf { it.isJsonObject }?.asJsonObject
-                val subCount = avail?.get("sub")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
-                val dubCount = avail?.get("dub")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
-                val rawCount = avail?.get("raw")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
-                val epCount = edge.get("episodeCount")?.takeIf { it.isJsonPrimitive }?.asInt ?: 0
+                val subCount = avail?.get("sub")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } ?: 0
+                val dubCount = avail?.get("dub")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } ?: 0
+                val rawCount = avail?.get("raw")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } ?: 0
+                val epCount = edge.get("episodeCount")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() } ?: 0
                 val totalEps = maxOf(subCount, dubCount, rawCount, epCount, 0)
 
                 var year: Int? = null
                 val seasonObj = edge.get("season")
                 if (seasonObj != null && seasonObj.isJsonObject) {
-                    year = seasonObj.asJsonObject.get("year")?.takeIf { it.isJsonPrimitive }?.asInt
+                    year = seasonObj.asJsonObject.get("year")?.takeIf { it.isJsonPrimitive }?.let { runCatching { it.asInt }.getOrNull() }
                 }
 
                 val rawThumb = edge.get("thumbnail")?.takeIf { it.isJsonPrimitive }?.asString
@@ -168,22 +169,22 @@ class AllAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) 
 
                 val genreList = mutableListOf<String>()
                 edge.get("genres")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { g ->
-                    if (!g.isJsonNull && g.isJsonPrimitive) genreList.add(g.asString)
+                    if (g.isJsonPrimitive) genreList.add(g.asString)
                 }
 
                 list.add(
                     Anime(
                         id = "allanime-$idRaw",
                         title = title,
-                        englishName = edge.get("englishName")?.takeIf { !it.isJsonNull }?.asString,
-                        romajiName = edge.get("name")?.takeIf { !it.isJsonNull }?.asString,
+                        englishName = englishRaw,
+                        romajiName = romajiRaw,
                         poster = poster,
                         banner = banner,
                         genres = genreList,
                         releaseYear = year,
                         episodes = totalEps,
-                        status = edge.get("status")?.takeIf { !it.isJsonNull }?.asString,
-                        format = edge.get("type")?.takeIf { !it.isJsonNull }?.asString ?: "TV"
+                        status = edge.get("status")?.takeIf { it.isJsonPrimitive }?.asString,
+                        format = edge.get("type")?.takeIf { it.isJsonPrimitive }?.asString ?: "TV"
                     )
                 )
             }

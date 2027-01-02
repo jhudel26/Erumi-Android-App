@@ -50,7 +50,7 @@ class AnimeRepository(
                 res = aniListSource.fetchCatalog(sortBy = "TRENDING_DESC", limit = limit)
             }
             if (res.isNotEmpty()) {
-                if (cacheGeneration.get() == gen && (cachedTrending == null || res.size >= cachedTrending!!.items.size)) {
+                if (cacheGeneration.get() == gen) {
                     cachedTrending = CachedList(res, nowMs(), gen)
                 }
                 emit(Resource.Success(res.take(limit)))
@@ -80,7 +80,7 @@ class AnimeRepository(
                 res = aniListSource.getLatest(limit)
             }
             if (res.isNotEmpty()) {
-                if (cacheGeneration.get() == gen && (cachedLatest == null || res.size >= cachedLatest!!.items.size)) {
+                if (cacheGeneration.get() == gen) {
                     cachedLatest = CachedList(res, nowMs(), gen)
                 }
                 emit(Resource.Success(res.take(limit)))
@@ -110,7 +110,7 @@ class AnimeRepository(
                 res = allAnimeSource.getPopular(limit)
             }
             if (res.isNotEmpty()) {
-                if (cacheGeneration.get() == gen && (cachedPopular == null || res.size >= cachedPopular!!.items.size)) {
+                if (cacheGeneration.get() == gen) {
                     cachedPopular = CachedList(res, nowMs(), gen)
                 }
                 emit(Resource.Success(res.take(limit)))

@@ -25,6 +25,7 @@ class UserPreferencesDataStore(private val context: Context) {
         val SKIP_INTRO_SECONDS = intPreferencesKey("skip_intro_seconds")
         val WIFI_ONLY_DOWNLOADS = booleanPreferencesKey("wifi_only_downloads")
         val APP_THEME = stringPreferencesKey("app_theme")
+        val THEME_MODE = stringPreferencesKey("theme_mode")
     }
 
     val userSettingsFlow: Flow<UserSettings> = context.dataStore.data
@@ -45,7 +46,8 @@ class UserPreferencesDataStore(private val context: Context) {
                 skipIntro = preferences[PreferencesKeys.SKIP_INTRO] ?: Constants.DEFAULT_SKIP_INTRO,
                 skipIntroSeconds = preferences[PreferencesKeys.SKIP_INTRO_SECONDS] ?: Constants.DEFAULT_SKIP_INTRO_SECONDS,
                 wifiOnlyDownloads = preferences[PreferencesKeys.WIFI_ONLY_DOWNLOADS] ?: false,
-                appTheme = preferences[PreferencesKeys.APP_THEME] ?: Constants.DEFAULT_APP_THEME
+                appTheme = preferences[PreferencesKeys.APP_THEME] ?: Constants.DEFAULT_APP_THEME,
+                themeMode = preferences[PreferencesKeys.THEME_MODE] ?: Constants.DEFAULT_THEME_MODE
             )
         }
 
@@ -79,6 +81,10 @@ class UserPreferencesDataStore(private val context: Context) {
 
     suspend fun updateAppTheme(theme: String) {
         context.dataStore.edit { it[PreferencesKeys.APP_THEME] = theme }
+    }
+
+    suspend fun updateThemeMode(mode: String) {
+        context.dataStore.edit { it[PreferencesKeys.THEME_MODE] = mode }
     }
 
     suspend fun updateSkipIntroSeconds(seconds: Int) {

@@ -1,18 +1,18 @@
 {
-  "versionCode": 17,
-  "versionName": "2.2.0",
-  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.2.0.apk",
-  "sha256": "14d1e935b6a2c37bd718039e13fc0a288fb02a741337a6205d5f11dada0842f9",
+  "versionCode": 18,
+  "versionName": "2.3.0",
+  "apkUrl": "https://pub-ea7a053f2308483e90a9d1c4efdcc55c.r2.dev/android/releases/erumi-v2.3.0.apk",
+  "sha256": "07a00b22c186139b784b41fdfc0b97fcb74822649f6b3fbb6c4e4ecdf2a391db",
   "mandatory": false,
   "minimumSupportedVersion": 5,
   "releaseNotes": [
-    "Added in-reader Chapter Picker (with search, sort, read & offline badges) so you can switch chapters without backing out",
-    "Added one-tap in-app APK updater with live progress, SHA-256 & signing certificate verification, permission resume, and browser fallback",
-    "Added Anime Player Picture-in-Picture (PiP), hold-for-2x speed, buffered seekbar track, live quality cap, and Play Now countdown",
-    "Upgraded Manhua Reader with page scrubber slider, instant tap zones, pinch-to-zoom, page preloading, failed-image retry, dimmer, and Keep Screen On",
-    "Fixed Manganato full chapter pagination, upgraded Flame Comics catalog caching/filtering/paging, and registered MangaDex source",
-    "Fixed critical download, playback, sorting, cold-launch theme flash, and bottom navigation bar clearance bugs"
+    "Added 6-theme Material 3 system (Monochrome, Midnight Teal, Arctic Light, Graphite, Emerald, Crimson) with Light, Dark, and Follow System modes plus live preview cards",
+    "Added in-app Notification Bell & Inbox screen with unread badge, Mark all read, Clear all, and Check now controls",
+    "Added background Library Update Notifications for new anime episodes and manhua chapters",
+    "Added Watch & Read Statistics screen with watch time, completion rate, chapters read, streaks, activity charts, and top genres/sources",
+    "Fixed MangaDex cover and page images, added animated reader HUD bars, moved chapter selection to the bottom bar, and added a toggle for Unrestricted Background Downloads",
+    "Removed the guided tour and redundant Home History icon (use See All on Continue Watching & Reading) plus full codebase audit & security fixes"
   ],
-  "publishedAt": "2026-12-31T18:37:44Z",
-  "fileSizeBytes": 13896529
+  "publishedAt": "2027-01-02T07:21:44Z",
+  "fileSizeBytes": 13789936
 }

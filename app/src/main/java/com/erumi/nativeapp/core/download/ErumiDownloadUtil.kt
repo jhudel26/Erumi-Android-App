@@ -228,6 +228,7 @@ object ErumiDownloadUtil {
                             Download.STATE_QUEUED -> DownloadStatus.QUEUED
                             Download.STATE_FAILED -> DownloadStatus.FAILED
                             Download.STATE_STOPPED -> DownloadStatus.PAUSED
+                            Download.STATE_REMOVING -> return
                             else -> DownloadStatus.PENDING
                         }
                         val rawProg = download.percentDownloaded
@@ -365,9 +366,9 @@ object ErumiDownloadUtil {
     }
 
     fun release() {
-        progressPollerJob?.cancel()
-        progressPollerJob = null
         synchronized(scopeLock) {
+            progressPollerJob?.cancel()
+            progressPollerJob = null
             scope.cancel()
         }
         val manager: DownloadManager?
@@ -385,13 +386,17 @@ object ErumiDownloadUtil {
         if (manager != null) {
             runCatching { runOnMainThreadBlocking { manager.release() } }
         }
-        if (executor != null) {
+        val terminated = if (executor != null) {
             runCatching {
                 executor.shutdownNow()
                 executor.awaitTermination(2, TimeUnit.SECONDS)
-            }
+            }.getOrDefault(false)
+        } else {
+            true
         }
-        runCatching { cache?.release() }
+        if (terminated) {
+            runCatching { cache?.release() }
+        }
         replacingIds.clear()
     }
 }

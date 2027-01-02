@@ -21,5 +21,16 @@ object Constants {
     const val DEFAULT_SKIP_INTRO_SECONDS = 85
     const val THEME_DARK_CINEMA = "Dark Cinema"
     const val THEME_OLED_BLACK = "OLED Black"
-    const val DEFAULT_APP_THEME = THEME_DARK_CINEMA
+    const val THEME_MONOCHROME = "Monochrome"
+    const val THEME_MIDNIGHT_TEAL = "Midnight Teal"
+    const val THEME_ARCTIC_LIGHT = "Arctic Light"
+    const val THEME_GRAPHITE = "Graphite"
+    const val THEME_EMERALD = "Emerald"
+    const val THEME_CRIMSON = "Crimson"
+    const val DEFAULT_APP_THEME = THEME_MIDNIGHT_TEAL
+
+    const val THEME_MODE_SYSTEM = "system"
+    const val THEME_MODE_LIGHT = "light"
+    const val THEME_MODE_DARK = "dark"
+    const val DEFAULT_THEME_MODE = THEME_MODE_DARK
 }

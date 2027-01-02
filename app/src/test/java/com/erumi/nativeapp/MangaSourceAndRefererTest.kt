@@ -279,4 +279,52 @@ class MangaSourceAndRefererTest {
             pages[1].imageUrl
         )
     }
+
+    @Test
+    fun `refererForImageUrl rejects lookalike spoofed domains`() {
+        assertNull(MangaHttpClient.refererForImageUrl("https://evil-manhuaplus.example/img.jpg"))
+        assertNull(MangaHttpClient.refererForImageUrl("https://notmangadex.org/img.jpg"))
+        assertNull(MangaHttpClient.refererForImageUrl("https://fakeasurascans.com/img.jpg"))
+        assertNull(MangaHttpClient.refererForImageUrl("https://evil-elftoon.net/img.jpg"))
+    }
+
+    @Test
+    fun `AsuraScansSource returns MangaResult Error on HTTP 403 and 500`() = runBlocking {
+        for (code in listOf(403, 500)) {
+            val mockClient = OkHttpClient.Builder()
+                .addInterceptor(Interceptor { chain ->
+                    Response.Builder()
+                        .request(chain.request())
+                        .protocol(Protocol.HTTP_1_1)
+                        .code(code)
+                        .message("ERR")
+                        .body("blocked".toResponseBody("text/html".toMediaType()))
+                        .build()
+                })
+                .build()
+            val source = AsuraScansSource(client = mockClient)
+            val result = source.getChapterPages("https://asuracomic.net/series/test/chapter/1")
+            assertTrue("Expected Error for HTTP $code", result is MangaResult.Error)
+        }
+    }
+
+    @Test
+    fun `userAgentForImageUrl uses app UA for MangaDex hosts only`() {
+        assertEquals(
+            MangaHttpClient.MANGADEX_USER_AGENT,
+            MangaHttpClient.userAgentForImageUrl("https://uploads.mangadex.org/covers/abc/def.512.jpg")
+        )
+        assertEquals(
+            MangaHttpClient.MANGADEX_USER_AGENT,
+            MangaHttpClient.userAgentForImageUrl("https://s2.mangadex.network/data/hash/1.png")
+        )
+        assertEquals(
+            MangaHttpClient.USER_AGENT,
+            MangaHttpClient.userAgentForImageUrl("https://cdn.asurascans.com/img/1.webp")
+        )
+        assertEquals(
+            MangaHttpClient.USER_AGENT,
+            MangaHttpClient.userAgentForImageUrl("https://evil-mangadex.example/img.jpg")
+        )
+    }
 }

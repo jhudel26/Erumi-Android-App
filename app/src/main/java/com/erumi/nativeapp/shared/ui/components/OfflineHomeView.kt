@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.erumi.nativeapp.R
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondary
@@ -93,12 +94,12 @@ fun OfflineHomeView(
                 Icon(
                     imageVector = Icons.Rounded.FileDownload,
                     contentDescription = null,
-                    tint = ErumiBackground
+                    tint = ErumiOnPrimary
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = "Go to download page",
-                    color = ErumiBackground,
+                    color = ErumiOnPrimary,
                     style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold)
                 )
             }

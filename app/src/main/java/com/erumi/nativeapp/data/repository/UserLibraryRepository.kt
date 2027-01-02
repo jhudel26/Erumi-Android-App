@@ -2,6 +2,7 @@ package com.erumi.nativeapp.data.repository
 
 import android.content.Context
 import android.net.Uri
+import androidx.room.withTransaction
 import androidx.annotation.OptIn
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -47,11 +48,15 @@ class UserLibraryRepository(
 
     private fun readOfflineSubtitles(downloadId: String): List<SubtitleTrack> {
         val subsRoot = resolveSubsRootDir()
+        val subsRootCanon = runCatching { subsRoot.canonicalPath }.getOrNull()
         val perIdJson = File(File(subsRoot, safeDownloadKey(downloadId)), "subs.json")
-        val legacyJson = File(subsRoot, "${downloadId}_subs.json")
+        val safeLegacyName = "${downloadId.replace(Regex("[^a-zA-Z0-9._-]"), "_")}_subs.json"
+        val legacyJson = File(subsRoot, safeLegacyName)
+        val legacyValid = subsRootCanon != null &&
+            runCatching { legacyJson.canonicalPath.startsWith(subsRootCanon + File.separator) }.getOrDefault(false)
         val target = when {
             perIdJson.exists() -> perIdJson
-            legacyJson.exists() -> legacyJson
+            legacyValid && legacyJson.exists() -> legacyJson
             else -> return emptyList()
         }
         return try {
@@ -117,35 +122,37 @@ class UserLibraryRepository(
         }
         val effectiveDurationMs = if (durationMs > 0L) durationMs else (existingHistory?.durationMs ?: 0L)
 
-        db.watchHistoryDao().upsertHistory(
-            WatchHistoryEntity(
-                id = historyId,
-                animeId = animeId,
-                animeTitle = animeTitle,
-                poster = resolvedPoster,
-                episodeNumber = episodeNumber,
-                positionMs = effectivePositionMs,
-                durationMs = effectiveDurationMs,
-                watchedAt = now
-            )
-        )
-
-        // Only put in Continue Watching if not completed (e.g. less than 95% watched)
-        val isFinished = effectiveDurationMs > 0 && (effectivePositionMs.toFloat() / effectiveDurationMs.toFloat()) >= 0.95f
-        if (!isFinished && effectivePositionMs > 5_000) {
-            db.continueWatchingDao().upsertContinueWatching(
-                ContinueWatchingEntity(
+        db.withTransaction {
+            db.watchHistoryDao().upsertHistory(
+                WatchHistoryEntity(
+                    id = historyId,
                     animeId = animeId,
                     animeTitle = animeTitle,
                     poster = resolvedPoster,
                     episodeNumber = episodeNumber,
                     positionMs = effectivePositionMs,
                     durationMs = effectiveDurationMs,
-                    updatedAt = now
+                    watchedAt = now
                 )
             )
-        } else if (isFinished) {
-            db.continueWatchingDao().removeByAnimeId(animeId)
+
+            // Only put in Continue Watching if not completed (e.g. less than 95% watched)
+            val isFinished = effectiveDurationMs > 0 && (effectivePositionMs.toFloat() / effectiveDurationMs.toFloat()) >= 0.95f
+            if (!isFinished && effectivePositionMs > 5_000) {
+                db.continueWatchingDao().upsertContinueWatching(
+                    ContinueWatchingEntity(
+                        animeId = animeId,
+                        animeTitle = animeTitle,
+                        poster = resolvedPoster,
+                        episodeNumber = episodeNumber,
+                        positionMs = effectivePositionMs,
+                        durationMs = effectiveDurationMs,
+                        updatedAt = now
+                    )
+                )
+            } else if (isFinished) {
+                db.continueWatchingDao().removeByAnimeId(animeId)
+            }
         }
     }
 
@@ -182,17 +189,21 @@ class UserLibraryRepository(
      */
     suspend fun deleteHistoryEntry(animeId: String, episodeNumber: Int) = withContext(Dispatchers.IO) {
         val historyId = "${animeId}_$episodeNumber"
-        db.watchHistoryDao().deleteById(historyId)
-        val continueItem = db.continueWatchingDao().getByAnimeId(animeId)
-        if (continueItem != null && continueItem.episodeNumber == episodeNumber) {
-            db.continueWatchingDao().removeByAnimeId(animeId)
+        db.withTransaction {
+            db.watchHistoryDao().deleteById(historyId)
+            val continueItem = db.continueWatchingDao().getByAnimeId(animeId)
+            if (continueItem != null && continueItem.episodeNumber == episodeNumber) {
+                db.continueWatchingDao().removeByAnimeId(animeId)
+            }
         }
     }
 
     suspend fun clearHistory() = withContext(Dispatchers.IO) {
-        db.watchHistoryDao().clearAllHistory()
-        // Home "Continue Watching" is fed by a separate table; clear it with history.
-        db.continueWatchingDao().clearAll()
+        db.withTransaction {
+            db.watchHistoryDao().clearAllHistory()
+            // Home "Continue Watching" is fed by a separate table; clear it with history.
+            db.continueWatchingDao().clearAll()
+        }
     }
 
     // ── Continue Watching Shelf ──
@@ -229,22 +240,24 @@ class UserLibraryRepository(
     fun isInWatchlistFlow(animeId: String): Flow<Boolean> = db.watchlistDao().isInWatchlistFlow(animeId)
 
     suspend fun toggleWatchlist(anime: Anime) = withContext(Dispatchers.IO) {
-        val exists = db.watchlistDao().isInWatchlist(anime.id)
-        if (exists) {
-            db.watchlistDao().removeFromWatchlist(anime.id)
-        } else {
-            db.watchlistDao().insertWatchlist(
-                WatchlistEntity(
-                    animeId = anime.id,
-                    title = anime.title,
-                    poster = anime.poster,
-                    banner = anime.banner,
-                    releaseYear = anime.releaseYear,
-                    score = anime.score,
-                    status = anime.status,
-                    format = anime.format
+        db.withTransaction {
+            val exists = db.watchlistDao().isInWatchlist(anime.id)
+            if (exists) {
+                db.watchlistDao().removeFromWatchlist(anime.id)
+            } else {
+                db.watchlistDao().insertWatchlist(
+                    WatchlistEntity(
+                        animeId = anime.id,
+                        title = anime.title,
+                        poster = anime.poster,
+                        banner = anime.banner,
+                        releaseYear = anime.releaseYear,
+                        score = anime.score,
+                        status = anime.status,
+                        format = anime.format
+                    )
                 )
-            )
+            }
         }
     }
 
@@ -311,7 +324,8 @@ class UserLibraryRepository(
         }
 
         // 2. Clear any stale Media3 download entry only if one exists in Media3's index.
-        if (ErumiDownloadUtil.hasDownload(context, downloadId)) {
+        val isReplacing = ErumiDownloadUtil.hasDownload(context, downloadId)
+        if (isReplacing) {
             ErumiDownloadUtil.markReplacing(downloadId)
             try {
                 DownloadService.sendRemoveDownload(
@@ -327,10 +341,7 @@ class UserLibraryRepository(
             }
         }
 
-        // 3. Wipe stale Room record so the UI starts fresh from PENDING.
-        db.downloadDao().deleteDownload(downloadId)
-
-        // 4. Insert fresh PENDING record so the UI shows a spinner immediately.
+        // 3-4. Wipe stale Room record and insert fresh PENDING record atomically.
         val entity = DownloadEntity(
             id = downloadId,
             animeId = animeId,
@@ -342,7 +353,10 @@ class UserLibraryRepository(
             status = DownloadStatus.PENDING,
             progress = 0
         )
-        db.downloadDao().insertOrUpdateDownload(entity)
+        db.withTransaction {
+            db.downloadDao().deleteDownload(downloadId)
+            db.downloadDao().insertOrUpdateDownload(entity)
+        }
 
         // 4b. Prepare subtitle dir (clean stale dir first); fetch subtitles asynchronously so slow hosts never block video queueing.
         val subDir = File(resolveSubsRootDir(), safeDownloadKey(downloadId))
@@ -350,9 +364,14 @@ class UserLibraryRepository(
             runCatching { subDir.deleteRecursively() }
         }
 
-        // 5. Queue the download with Media3 immediately.
+        // 5. Queue the download with Media3 immediately (validate scheme first).
+        val validScheme = streamUrl.startsWith("https://", ignoreCase = true) ||
+            streamUrl.startsWith("http://", ignoreCase = true)
         var enqueued = false
         try {
+            if (!validScheme) {
+                throw IllegalArgumentException("Unsupported stream URL scheme")
+            }
             val mimeType = if (streamUrl.contains("m3u8", ignoreCase = true)) {
                 MimeTypes.APPLICATION_M3U8
             } else {
@@ -370,7 +389,10 @@ class UserLibraryRepository(
             enqueued = true
             android.util.Log.d("ErumiDownload", "sendAddDownload OK for $downloadId")
         } catch (e: Exception) {
-            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (e is kotlinx.coroutines.CancellationException) {
+                if (isReplacing) ErumiDownloadUtil.clearReplacing(downloadId)
+                throw e
+            }
             ErumiDownloadUtil.clearReplacing(downloadId)
             android.util.Log.e("ErumiDownload", "sendAddDownload FAILED for $downloadId", e)
             if (db.downloadDao().getDownloadById(downloadId) != null) {
@@ -380,78 +402,83 @@ class UserLibraryRepository(
             }
         }
 
-        if (enqueued && subtitles.isNotEmpty()) {
-            if (!subDir.exists()) subDir.mkdirs()
+        try {
+            if (enqueued && subtitles.isNotEmpty()) {
+                if (!subDir.exists()) subDir.mkdirs()
 
-            val maxSubBytes = 2L * 1024L * 1024L
-            val localSubs = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
-                coroutineScope {
-                    subtitles.mapIndexed { idx, sub ->
-                        async {
-                            try {
-                                val req = Request.Builder()
-                                    .url(sub.url)
-                                    .header("User-Agent", com.erumi.nativeapp.core.common.Constants.USER_AGENT)
-                                    .apply {
-                                        if (!referer.isNullOrBlank()) header("Referer", referer)
-                                    }
-                                    .build()
-                                val body = ApiClient.mediaOkHttpClient.newCall(req).execute().use { resp ->
-                                    if (!resp.isSuccessful) {
-                                        null
-                                    } else {
-                                        val rb = resp.body ?: return@use null
-                                        if (rb.contentLength() > maxSubBytes) return@use null
-                                        rb.byteStream().use { input ->
-                                            val out = java.io.ByteArrayOutputStream()
-                                            val buf = ByteArray(4096)
-                                            var total = 0L
-                                            while (true) {
-                                                val r = input.read(buf)
-                                                if (r == -1) break
-                                                total += r
-                                                if (total > maxSubBytes) return@use null
-                                                out.write(buf, 0, r)
+                val maxSubBytes = 2L * 1024L * 1024L
+                val localSubs = kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                    coroutineScope {
+                        subtitles.mapIndexed { idx, sub ->
+                            async {
+                                try {
+                                    val req = Request.Builder()
+                                        .url(sub.url)
+                                        .header("User-Agent", com.erumi.nativeapp.core.common.Constants.USER_AGENT)
+                                        .apply {
+                                            if (!referer.isNullOrBlank()) header("Referer", referer)
+                                        }
+                                        .build()
+                                    val body = ApiClient.mediaOkHttpClient.newCall(req).execute().use { resp ->
+                                        if (!resp.isSuccessful) {
+                                            null
+                                        } else {
+                                            val rb = resp.body ?: return@use null
+                                            if (rb.contentLength() > maxSubBytes) return@use null
+                                            rb.byteStream().use bodyStream@{ input ->
+                                                val out = java.io.ByteArrayOutputStream()
+                                                val buf = ByteArray(4096)
+                                                var total = 0L
+                                                while (true) {
+                                                    val r = input.read(buf)
+                                                    if (r == -1) break
+                                                    total += r
+                                                    if (total > maxSubBytes) return@bodyStream null
+                                                    out.write(buf, 0, r)
+                                                }
+                                                out.toString(Charsets.UTF_8.name())
                                             }
-                                            out.toString(Charsets.UTF_8.name())
                                         }
                                     }
+                                    if (!body.isNullOrBlank()) {
+                                        val safeLang = sub.language.ifBlank { "und" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                                        val subFile = File(subDir, "${safeLang}_$idx.vtt")
+                                        subFile.writeText(body, Charsets.UTF_8)
+                                        SubtitleTrack(
+                                            label = sub.label,
+                                            url = Uri.fromFile(subFile).toString(),
+                                            language = sub.language
+                                        )
+                                    } else null
+                                } catch (e: Exception) {
+                                    if (e is kotlinx.coroutines.CancellationException) throw e
+                                    android.util.Log.e("ErumiDownload", "Failed to download offline subtitle: ${sub.url}", e)
+                                    null
                                 }
-                                if (!body.isNullOrBlank()) {
-                                    val safeLang = sub.language.ifBlank { "und" }.replace(Regex("[^a-zA-Z0-9_-]"), "_")
-                                    val subFile = File(subDir, "${safeLang}_$idx.vtt")
-                                    subFile.writeText(body, Charsets.UTF_8)
-                                    SubtitleTrack(
-                                        label = sub.label,
-                                        url = Uri.fromFile(subFile).toString(),
-                                        language = sub.language
-                                    )
-                                } else null
-                            } catch (e: Exception) {
-                                if (e is kotlinx.coroutines.CancellationException) throw e
-                                android.util.Log.e("ErumiDownload", "Failed to download offline subtitle: ${sub.url}", e)
-                                null
                             }
-                        }
-                    }.awaitAll().filterNotNull()
-                }
-            }.orEmpty()
+                        }.awaitAll().filterNotNull()
+                    }
+                }.orEmpty()
 
-            if (localSubs.isNotEmpty() && db.downloadDao().getDownloadById(downloadId) != null) {
-                runCatching {
-                    val jsonFile = File(subDir, "subs.json")
-                    jsonFile.writeText(gson.toJson(localSubs), Charsets.UTF_8)
-                    android.util.Log.d("ErumiDownload", "Saved ${localSubs.size} offline subtitles for $downloadId")
-                }.onFailure {
-                    android.util.Log.e("ErumiDownload", "Failed to persist subs.json for $downloadId", it)
+                if (localSubs.isNotEmpty() && db.downloadDao().getDownloadById(downloadId) != null) {
+                    runCatching {
+                        val jsonFile = File(subDir, "subs.json")
+                        jsonFile.writeText(gson.toJson(localSubs), Charsets.UTF_8)
+                        android.util.Log.d("ErumiDownload", "Saved ${localSubs.size} offline subtitles for $downloadId")
+                    }.onFailure {
+                        android.util.Log.e("ErumiDownload", "Failed to persist subs.json for $downloadId", it)
+                    }
                 }
             }
-        }
 
-        // Guard against stale replacing flag if onDownloadRemoved never fired; delay clearing to win against async remove callback.
-        if (enqueued) {
-            kotlinx.coroutines.delay(5_000L)
-            ErumiDownloadUtil.clearReplacing(downloadId)
+            // Guard against stale replacing flag if onDownloadRemoved never fired; delay clearing to win against async remove callback.
+            if (enqueued && isReplacing) {
+                kotlinx.coroutines.delay(5_000L)
+            }
+        } finally {
+            if (isReplacing) {
+                ErumiDownloadUtil.clearReplacing(downloadId)
+            }
         }
     }
 

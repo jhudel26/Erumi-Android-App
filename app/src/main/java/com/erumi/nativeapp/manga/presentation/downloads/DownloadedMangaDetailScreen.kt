@@ -190,7 +190,7 @@ fun DownloadedMangaDetailScreen(
                         onClick = onBackClick,
                         colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary)
                     ) {
-                        Text("Back to Downloads", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                        Text("Back to Downloads", color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -312,14 +312,14 @@ fun DownloadedMangaDetailScreen(
                                     Icon(
                                         imageVector = Icons.Default.PlayArrow,
                                         contentDescription = null,
-                                        tint = ErumiBackground,
+                                        tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = ctaText,
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = ErumiBackground,
+                                        color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -574,7 +574,7 @@ fun DownloadedMangaDetailScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiError)
                 ) {
-                    Text("Delete", color = Color.White)
+                    Text("Delete", color = com.erumi.nativeapp.ui.theme.ErumiOnError)
                 }
             },
             dismissButton = {
@@ -611,7 +611,7 @@ fun DownloadedMangaDetailScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiError)
                 ) {
-                    Text("Delete All", color = Color.White)
+                    Text("Delete All", color = com.erumi.nativeapp.ui.theme.ErumiOnError)
                 }
             },
             dismissButton = {

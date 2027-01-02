@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
+    <!-- Cleartext permitted in base-config solely for user-configured local LAN Desktop Sync hosts (arbitrary RFC1918 IPs).
+         App HTTP clients disable SSL downgrade redirects, and updater endpoints enforce HTTPS below. -->
     <base-config cleartextTrafficPermitted="true">
         <trust-anchors>
             <certificates src="system" />

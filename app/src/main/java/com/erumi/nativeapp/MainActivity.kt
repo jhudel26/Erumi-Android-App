@@ -28,21 +28,20 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.lifecycleScope
 import com.erumi.nativeapp.core.common.Constants
 import com.erumi.nativeapp.core.updater.UpdateConfig
 import com.erumi.nativeapp.core.updater.UpdateDialogHost
 import com.erumi.nativeapp.core.updater.UpdateManager
-import com.erumi.nativeapp.manga.data.local.ExperiencePreferences
 import com.erumi.nativeapp.navigation.ErumiNavGraph
 import com.erumi.nativeapp.ui.splash.ErumiSplashScreen
 import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiTheme
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 class MainActivity : ComponentActivity() {
+    private val pendingNotificationState = mutableStateOf<Pair<String, String>?>(null)
+
     private val batteryOptimizationLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) {
@@ -55,11 +54,28 @@ class MainActivity : ComponentActivity() {
         UpdateManager.getInstance(applicationContext).onUnknownSourcesPermissionReturned()
     }
 
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureNotificationDeepLink(intent)
+    }
+
+    private fun captureNotificationDeepLink(intent: Intent?) {
+        val type = intent?.getStringExtra(com.erumi.nativeapp.core.notifications.LibraryUpdateNotifier.EXTRA_NAV_TYPE)
+        val target = intent?.getStringExtra(com.erumi.nativeapp.core.notifications.LibraryUpdateNotifier.EXTRA_NAV_TARGET)
+        if (!type.isNullOrBlank() && !target.isNullOrBlank()) {
+            pendingNotificationState.value = type to target
+            intent.removeExtra(com.erumi.nativeapp.core.notifications.LibraryUpdateNotifier.EXTRA_NAV_TYPE)
+            intent.removeExtra(com.erumi.nativeapp.core.notifications.LibraryUpdateNotifier.EXTRA_NAV_TARGET)
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         val keepSystemSplash = AtomicBoolean(true)
         val splash = installSplashScreen()
         splash.setKeepOnScreenCondition { keepSystemSplash.get() }
         super.onCreate(savedInstanceState)
+        captureNotificationDeepLink(intent)
 
         enableEdgeToEdge()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -72,10 +88,16 @@ class MainActivity : ComponentActivity() {
         setContent {
             val container = remember { ErumiApplication.container(applicationContext) }
             val userSettings by container.userPreferencesDataStore.userSettingsFlow.collectAsState(
-                initial = com.erumi.nativeapp.domain.model.UserSettings(appTheme = Constants.DEFAULT_APP_THEME)
+                initial = com.erumi.nativeapp.domain.model.UserSettings(
+                    appTheme = Constants.DEFAULT_APP_THEME,
+                    themeMode = Constants.DEFAULT_THEME_MODE
+                )
             )
 
-            ErumiTheme(appTheme = userSettings.appTheme) {
+            ErumiTheme(
+                appTheme = userSettings.appTheme,
+                themeMode = userSettings.themeMode
+            ) {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = ErumiBackground
@@ -83,9 +105,7 @@ class MainActivity : ComponentActivity() {
                     var showBrandedSplash by rememberSaveable { mutableStateOf(true) }
                     var prefsLoaded by rememberSaveable { mutableStateOf(false) }
                     var batteryOptimizationIntent by remember { mutableStateOf<Intent?>(null) }
-                    var tutorialCompleted by rememberSaveable { mutableStateOf(false) }
 
-                    val experiencePrefs = remember { ExperiencePreferences(applicationContext) }
                     val updateManager = remember { UpdateManager.getInstance(applicationContext) }
                     val updateState by updateManager.uiState.collectAsState()
                     val lifecycleOwner = LocalLifecycleOwner.current
@@ -104,11 +124,8 @@ class MainActivity : ComponentActivity() {
 
                     LaunchedEffect(Unit) {
                         if (!prefsLoaded) {
-                            val animeDone = experiencePrefs.animeTutorialCompleted.first()
-                            val mangaDone = experiencePrefs.mangaTutorialCompleted.first()
                             // Await first persisted theme emission to avoid cold-launch Dark/OLED flash
                             runCatching { container.userPreferencesDataStore.userSettingsFlow.first() }
-                            tutorialCompleted = animeDone || mangaDone
                             prefsLoaded = true
                         }
                         keepSystemSplash.set(false)
@@ -117,7 +134,13 @@ class MainActivity : ComponentActivity() {
                     // Handle battery optimization intent
                     LaunchedEffect(batteryOptimizationIntent) {
                         batteryOptimizationIntent?.let { intent ->
-                            batteryOptimizationLauncher.launch(intent)
+                            runCatching { batteryOptimizationLauncher.launch(intent) }.onFailure {
+                                Toast.makeText(
+                                    this@MainActivity,
+                                    "Unable to open battery optimization settings",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            }
                             batteryOptimizationIntent = null
                         }
                     }
@@ -140,18 +163,13 @@ class MainActivity : ComponentActivity() {
                             onFinished = { showBrandedSplash = false }
                         )
                     } else {
+                        val pendingNotif by pendingNotificationState
                         ErumiNavGraph(
                             onRequestBatteryOptimization = { intent ->
                                 batteryOptimizationIntent = intent
                             },
-                            startTourOnLaunch = !tutorialCompleted,
-                            onTourCompleted = {
-                                tutorialCompleted = true
-                                lifecycleScope.launch {
-                                    experiencePrefs.setAnimeTutorialCompleted(true)
-                                    experiencePrefs.setMangaTutorialCompleted(true)
-                                }
-                            }
+                            pendingNotification = pendingNotif,
+                            onNotificationHandled = { pendingNotificationState.value = null }
                         )
 
                         UpdateDialogHost(
@@ -180,14 +198,8 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenDownloadUrl = { manifest, isMandatory ->
                                 val cleanedUrl = manifest.apkUrl.trim()
-                                val targetUri = runCatching { Uri.parse(cleanedUrl) }.getOrNull()
-                                val host = targetUri?.host?.lowercase(java.util.Locale.US).orEmpty()
-                                val portOk = targetUri != null && (targetUri.port == -1 || targetUri.port == 443)
-                                val isTrustedHttps = targetUri != null &&
-                                    targetUri.scheme.equals("https", ignoreCase = true) &&
-                                    targetUri.userInfo.isNullOrEmpty() &&
-                                    portOk &&
-                                    host in UpdateConfig.allowedHosts
+                                val isTrustedHttps = com.erumi.nativeapp.core.updater.UpdateManifestValidator
+                                    .isTrustedHttpsUrl(cleanedUrl, UpdateConfig.allowedHosts)
                                 if (!isTrustedHttps) {
                                     Toast.makeText(
                                         this@MainActivity,
@@ -196,9 +208,7 @@ class MainActivity : ComponentActivity() {
                                     ).show()
                                     return@UpdateDialogHost
                                 }
-                                val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(cleanedUrl))
                                 val opened = runCatching { startActivity(intent) }.isSuccess
                                 if (!opened) {
                                     Toast.makeText(

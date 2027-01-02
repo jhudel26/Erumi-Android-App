@@ -1,4 +1,9 @@
 @echo off
-set JAVA_HOME=C:\Program Files\Android\Android Studio\jbr
-set PATH=C:\Program Files\Android\Android Studio\jbr\bin;%PATH%
-gradlew.bat assembleDebug
+setlocal
+cd /d "%~dp0"
+if not defined JAVA_HOME if exist "C:\Program Files\Android\Android Studio\jbr" (
+    set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr"
+)
+if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
+call gradlew.bat assembleDebug %*
+exit /b %ERRORLEVEL%

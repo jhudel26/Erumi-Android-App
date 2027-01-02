@@ -71,7 +71,7 @@ fun ContinueMediaCard(
             .diskCachePolicy(CachePolicy.ENABLED)
             .apply {
                 if (referer != null) {
-                    setHeader("User-Agent", MangaHttpClient.USER_AGENT)
+                    setHeader("User-Agent", MangaHttpClient.userAgentForImageUrl(coverUrl))
                     setHeader("Referer", referer)
                 }
             }

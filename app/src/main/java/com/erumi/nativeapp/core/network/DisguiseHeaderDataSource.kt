@@ -1,7 +1,9 @@
 ﻿package com.erumi.nativeapp.core.network
 
 import android.net.Uri
+import androidx.annotation.OptIn
 import androidx.media3.common.C
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.TransferListener
@@ -13,6 +15,7 @@ import java.io.ByteArrayOutputStream
  * to mask MPEG-TS chunks as image files (anti-hotlink defense), this DataSource
  * strips the disguise bytes on-the-fly and presents pure TS packets to ExoPlayer.
  */
+@OptIn(UnstableApi::class)
 class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
 
     private var disguiseCheckComplete = false
@@ -72,6 +75,7 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
             return upstream.read(buffer, offset, length)
         }
 
+        var zeroReads = 0
         while (!disguiseCheckComplete) {
             val bytesRead = upstream.read(tempBuf, 0, tempBuf.size)
             if (bytesRead == C.RESULT_END_OF_INPUT) {
@@ -83,7 +87,11 @@ class DisguiseHeaderDataSource(private val upstream: DataSource) : DataSource {
                 }
                 return C.RESULT_END_OF_INPUT
             }
-            if (bytesRead == 0) continue
+            if (bytesRead == 0) {
+                if (++zeroReads > 16) return 0
+                continue
+            }
+            zeroReads = 0
 
             headerBuffer.write(tempBuf, 0, bytesRead)
             val currentBuf = headerBuffer.rawBuffer

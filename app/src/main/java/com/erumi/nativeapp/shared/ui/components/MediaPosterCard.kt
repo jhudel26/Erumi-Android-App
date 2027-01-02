@@ -42,13 +42,16 @@ import com.erumi.nativeapp.manga.data.sources.MangaHttpClient
 import com.erumi.nativeapp.manga.domain.models.Manga
 import com.erumi.nativeapp.ui.components.PressScale
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiCardBg
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiGold
 import com.erumi.nativeapp.ui.theme.ErumiHairline
 import com.erumi.nativeapp.ui.theme.ErumiMuted
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
+import com.erumi.nativeapp.ui.theme.ErumiScrim
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
 import java.util.Locale
 
@@ -75,7 +78,7 @@ fun MediaPosterCard(
             .diskCachePolicy(CachePolicy.ENABLED)
             .apply {
                 if (referer != null) {
-                    setHeader("User-Agent", MangaHttpClient.USER_AGENT)
+                    setHeader("User-Agent", MangaHttpClient.userAgentForImageUrl(coverUrl))
                     setHeader("Referer", referer)
                 }
             }
@@ -92,7 +95,7 @@ fun MediaPosterCard(
                     .aspectRatio(aspectRatio)
                     .clip(RoundedCornerShape(12.dp))
                     .background(ErumiCardBg)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(12.dp))
+                    .border(0.75.dp, ErumiBorder.copy(alpha = 0.65f), RoundedCornerShape(12.dp))
             ) {
                 SubcomposeAsyncImage(
                     model = imageRequest,
@@ -124,7 +127,7 @@ fun MediaPosterCard(
                         .background(
                             Brush.verticalGradient(
                                 0.45f to Color.Transparent,
-                                1f to Color.Black.copy(alpha = 0.72f)
+                                1f to ErumiScrim.copy(alpha = 0.72f)
                             )
                         )
                 )
@@ -135,7 +138,7 @@ fun MediaPosterCard(
                             .align(Alignment.TopStart)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(6.dp))
-                            .background(Color.Black.copy(alpha = 0.68f))
+                            .background(ErumiScrim.copy(alpha = 0.72f))
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -152,7 +155,7 @@ fun MediaPosterCard(
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 10.sp
                                 ),
-                                color = ErumiPrimaryText
+                                color = Color.White
                             )
                         }
                     }
@@ -164,7 +167,7 @@ fun MediaPosterCard(
                             .align(Alignment.BottomEnd)
                             .padding(6.dp)
                             .clip(RoundedCornerShape(5.dp))
-                            .background(Color.Black.copy(alpha = 0.72f))
+                            .background(ErumiPrimary.copy(alpha = 0.92f))
                             .padding(horizontal = 5.dp, vertical = 2.dp)
                     ) {
                         Text(
@@ -173,7 +176,7 @@ fun MediaPosterCard(
                                 fontWeight = FontWeight.SemiBold,
                                 fontSize = 9.5.sp
                             ),
-                            color = ErumiPrimary,
+                            color = ErumiOnPrimary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

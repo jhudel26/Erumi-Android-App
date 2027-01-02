@@ -76,13 +76,6 @@ class ApkInstaller(private val context: Context) {
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
 
-            // Verify the intent can be resolved
-            val pm = context.packageManager
-            if (intent.resolveActivity(pm) == null) {
-                Log.e(UpdateConfig.TAG, "No activity found to handle ACTION_VIEW for APK MIME type")
-                return@launchInstall InstallLaunchResult.Error("Android package installer not found on this device.")
-            }
-
             context.startActivity(intent)
             Log.d(UpdateConfig.TAG, "launchInstall: Package installer launched successfully")
             InstallLaunchResult.Launched

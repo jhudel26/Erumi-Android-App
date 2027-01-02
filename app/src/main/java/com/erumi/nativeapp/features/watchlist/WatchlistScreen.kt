@@ -120,6 +120,7 @@ fun WatchlistScreen(
     val filteredManga = remember(mangaItems, selectedMangaStatus, normalizedQuery, selectedTab) {
         mangaItems
             .asSequence()
+            .distinctBy { it.mangaId }
             .filter { selectedTab != LibraryMediaFilter.MANHUA || selectedMangaStatus == null || it.status == selectedMangaStatus }
             .filter { normalizedQuery.isEmpty() || it.title.contains(normalizedQuery, ignoreCase = true) }
             .sortedByDescending { it.updatedAt }

@@ -7,8 +7,10 @@ echo   Erumi Native - Standalone Android APK Builder
 echo =======================================================
 echo.
 
-set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr"
-set "PATH=%JAVA_HOME%\bin;%PATH%"
+if not defined JAVA_HOME if exist "C:\Program Files\Android\Android Studio\jbr" (
+    set "JAVA_HOME=C:\Program Files\Android\Android Studio\jbr"
+)
+if defined JAVA_HOME set "PATH=%JAVA_HOME%\bin;%PATH%"
 
 echo Building Erumi Native Debug APK...
 echo.

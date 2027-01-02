@@ -37,6 +37,8 @@ class UpdateManager private constructor(context: Context) {
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
     private var activeCheckIsForced: Boolean = false
+    @Volatile private var lastIsUnsupportedVersion: Boolean = false
+    @Volatile private var downloadCancelledByDismiss: Boolean = false
     @Volatile private var hasCheckedThisSession: Boolean = false
     @Volatile private var startupCleanupDone: Boolean = false
 
@@ -103,9 +105,10 @@ class UpdateManager private constructor(context: Context) {
                         preferences.recordSuccessfulCheck()
 
                         // Skip optional prompt if user tapped "Remind Me Later" within the last 7 days
+                        val snoozeElapsed = System.currentTimeMillis() - snapshot.dismissedAtMs
                         val snoozeActive = snapshot.dismissedVersionCode == result.manifest.versionCode &&
-                            (snapshot.dismissedAtMs == 0L ||
-                                (System.currentTimeMillis() - snapshot.dismissedAtMs) < SNOOZE_DURATION_MS)
+                            snapshot.dismissedAtMs > 0L &&
+                            snoozeElapsed in 0L until SNOOZE_DURATION_MS
                         if (!force && !result.isMandatory && snoozeActive) {
                             return@launch
                         }
@@ -147,6 +150,11 @@ class UpdateManager private constructor(context: Context) {
     fun startInAppUpdate(manifest: UpdateManifest, isMandatory: Boolean) {
         synchronized(jobLock) {
             if (downloadJob?.isActive == true) return
+            downloadCancelledByDismiss = false
+            val previous = _uiState.value
+            if (previous is UpdateUiState.Available) {
+                lastIsUnsupportedVersion = previous.isUnsupportedVersion
+            }
             downloadJob = scope.launch {
                 val expectedSize = manifest.fileSizeBytes ?: -1L
                 _uiState.value = UpdateUiState.Downloading(
@@ -157,26 +165,34 @@ class UpdateManager private constructor(context: Context) {
                     isMandatory = isMandatory
                 )
 
-                val downloadResult = downloader.download(manifest) { percent, downloaded, total ->
-                    _uiState.value = UpdateUiState.Downloading(
-                        manifest = manifest,
-                        percent = percent,
-                        downloadedBytes = downloaded,
-                        totalBytes = total,
-                        isMandatory = isMandatory
-                    )
+                val downloadResult = try {
+                    downloader.download(manifest) { percent, downloaded, total ->
+                        _uiState.value = UpdateUiState.Downloading(
+                            manifest = manifest,
+                            percent = percent,
+                            downloadedBytes = downloaded,
+                            totalBytes = total,
+                            isMandatory = isMandatory
+                        )
+                    }
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    ApkDownloadResult.Cancelled
                 }
 
                 when (downloadResult) {
                     is ApkDownloadResult.Cancelled -> {
-                        val (code, name) = withContext(Dispatchers.IO) { checker.getInstalledVersion() }
-                        _uiState.value = UpdateUiState.Available(
-                            manifest = manifest,
-                            currentVersionName = name,
-                            currentVersionCode = code,
-                            isMandatory = isMandatory,
-                            isUnsupportedVersion = isMandatory
-                        )
+                        if (downloadCancelledByDismiss) {
+                            _uiState.value = UpdateUiState.Idle
+                        } else {
+                            val (code, name) = withContext(Dispatchers.IO) { checker.getInstalledVersion() }
+                            _uiState.value = UpdateUiState.Available(
+                                manifest = manifest,
+                                currentVersionName = name,
+                                currentVersionCode = code,
+                                isMandatory = isMandatory,
+                                isUnsupportedVersion = lastIsUnsupportedVersion
+                            )
+                        }
                     }
 
                     is ApkDownloadResult.Error -> {
@@ -269,6 +285,7 @@ class UpdateManager private constructor(context: Context) {
 
     fun cancelDownload() {
         synchronized(jobLock) {
+            downloadCancelledByDismiss = false
             downloadJob?.cancel()
             downloadJob = null
         }
@@ -292,17 +309,9 @@ class UpdateManager private constructor(context: Context) {
 
     fun dismissDialog() {
         val state = _uiState.value
-        val isMandatory = when (state) {
-            is UpdateUiState.Available -> state.isMandatory
-            is UpdateUiState.Downloading -> state.isMandatory
-            is UpdateUiState.Verifying -> state.isMandatory
-            is UpdateUiState.PermissionRequired -> state.isMandatory
-            is UpdateUiState.ReadyToInstall -> state.isMandatory
-            is UpdateUiState.Error -> state.isMandatory
-            else -> false
-        }
-        if (!isMandatory) {
+        if (!state.isMandatoryState) {
             synchronized(jobLock) {
+                downloadCancelledByDismiss = true
                 downloadJob?.cancel()
                 downloadJob = null
                 if (activeCheckIsForced) {

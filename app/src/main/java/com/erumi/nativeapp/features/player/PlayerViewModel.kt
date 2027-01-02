@@ -116,11 +116,12 @@ class PlayerViewModel(
         viewModelScope.launch {
             try {
                 userSettings = preferencesDataStore.userSettingsFlow.first()
+                val defaultSub = userSettings.defaultSubtitleLang
                 _uiState.update {
                     it.copy(
                         selectedAudio = userSettings.defaultAudio,
-                        selectedSubtitleId = "off",
-                        selectedSubtitleLang = userSettings.defaultSubtitleLang
+                        selectedSubtitleId = if (defaultSub.equals("off", ignoreCase = true)) "off" else "",
+                        selectedSubtitleLang = defaultSub
                     )
                 }
                 exoPlayer?.let { player ->
@@ -360,7 +361,8 @@ class PlayerViewModel(
                     currentEpisodeNumber = episodeNumber,
                     durationMs = 0L,
                     showSkipIntro = false,
-                    showAutoPlayCountdown = false
+                    showAutoPlayCountdown = false,
+                    availableSubtitles = emptyList()
                 )
             }
 
@@ -626,7 +628,8 @@ class PlayerViewModel(
 
     fun toggleAudio() {
         val nextAudio = if (_uiState.value.selectedAudio == "sub") "dub" else "sub"
-        val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
+        val playerPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val currentPos = if (playerPos > 0L) playerPos else _playbackPositionMs.value
         _uiState.update { it.copy(selectedAudio = nextAudio) }
         loadEpisodesAndStream(_uiState.value.currentEpisodeNumber, preservePositionMs = currentPos)
     }
@@ -797,7 +800,8 @@ class PlayerViewModel(
 
     fun retryPlayback() {
         val cur = _uiState.value
-        val savedPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _playbackPositionMs.value
+        val playerPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+        val savedPos = if (playerPos > 0L) playerPos else _playbackPositionMs.value
         animeRepo.invalidateStreamCache(animeTitle, cur.currentEpisodeNumber, cur.selectedAudio)
         ensurePlayerInitialized()
         loadEpisodesAndStream(cur.currentEpisodeNumber, preservePositionMs = savedPos.takeIf { it > 0L })
@@ -821,6 +825,7 @@ class PlayerViewModel(
         val status = _uiState.value.downloadStatus
         if (status == DownloadStatus.COMPLETED ||
             status == DownloadStatus.DOWNLOADING ||
+            status == DownloadStatus.QUEUED ||
             status == DownloadStatus.PENDING
         ) {
             return

@@ -526,8 +526,9 @@ class DesktopSyncManager(
                 val resolvedSourceId = sourceIdRaw.takeIf { it.isNotBlank() && sourceManager.isRegistered(it) }
                     ?: sourceManager.findSourceForUrl(urlRaw)?.info?.id
                     ?: sourceIdRaw.ifBlank { "auto" }
-                val resolvedId = preferredId?.takeIf { it.isNotBlank() && it.contains(":") && !it.startsWith("http") }
-                    ?: "${resolvedSourceId}:${shortHash(normUrl.ifBlank { titleRaw })}"
+                val resolvedId = preferredId?.takeIf {
+                    it.isNotBlank() && it.contains(":") && !it.startsWith("http") && it !in mangaById
+                } ?: "${resolvedSourceId}:${shortHash(normUrl.ifBlank { titleRaw })}"
                 val stub = MangaEntity(
                     id = resolvedId,
                     sourceId = resolvedSourceId,
@@ -667,9 +668,9 @@ class DesktopSyncManager(
                 val cachedChapters = if (mangaEntity != null) mangaDb.chapterDao().getForManga(mangaEntity.id) else emptyList()
                 val byNormChUrl = cachedChapters.associateBy { normalizeUrl(it.url) }
                 val toMarkIds = mutableListOf<String>()
-                chUrls.forEach { chUrl ->
+                chUrls.forEach chLoop@{ chUrl ->
                     val normCh = normalizeUrl(chUrl)
-                    if (normCh.isBlank()) return@forEach
+                    if (normCh.isBlank()) return@chLoop
                     val matched: MangaChapterEntity? = byNormChUrl[normCh]
                     if (matched != null) {
                         if (!matched.isRead) toMarkIds.add(matched.id)

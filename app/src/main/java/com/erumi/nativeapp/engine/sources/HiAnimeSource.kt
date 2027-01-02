@@ -292,7 +292,9 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                         val decrypted = OtakuCipher.deobfuscate(blob)
                         val decObj = runCatching { gson.fromJson(decrypted, JsonObject::class.java) }.getOrNull()
                         val src = decObj?.get("src").asStringOrNull()
-                        if (!src.isNullOrBlank()) {
+                        val isValidStreamUrl = !src.isNullOrBlank() &&
+                            (src.startsWith("https://", ignoreCase = true) || src.startsWith("http://", ignoreCase = true))
+                        if (isValidStreamUrl && src != null) {
                             val subtitles = mutableListOf<SubtitleTrack>()
                             val tracksArray = decObj?.get("tracks")?.takeIf { it.isJsonArray }?.asJsonArray
                                 ?: decObj?.get("subtitles")?.takeIf { it.isJsonArray }?.asJsonArray
@@ -309,7 +311,7 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                                     ?: "English"
                                 val lang = subObj.get("lang").asStringOrNull()
                                     ?: subObj.get("srclang").asStringOrNull()
-                                    ?: label.take(2).lowercase()
+                                    ?: label.take(2).lowercase(java.util.Locale.US)
                                 if (subSrc.isNotBlank()) {
                                     subtitles.add(
                                         SubtitleTrack(
@@ -340,8 +342,10 @@ class HiAnimeSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                                     )
                                 }
                             }
-                            android.util.Log.d("ErumiSub", "HiAnime found ${subtitles.size} subtitles for $episodeTitle")
-                            subtitles.forEach { android.util.Log.d("ErumiSub", "  - ${it.label}: ${it.url}") }
+                            if (com.erumi.nativeapp.BuildConfig.DEBUG) {
+                                android.util.Log.d("ErumiSub", "HiAnime found ${subtitles.size} subtitles for $episodeTitle")
+                                subtitles.forEach { android.util.Log.d("ErumiSub", "  - ${it.label}: ${it.url}") }
+                            }
 
                             val referer = try {
                                 val u = URI(embedUrl)

@@ -2,6 +2,7 @@ package com.erumi.nativeapp.core.updater
 
 import com.erumi.nativeapp.BuildConfig
 import java.net.URI
+import java.util.Locale
 
 /**
  * Centralized configuration for the Cloudflare R2 automatic update system.
@@ -27,7 +28,7 @@ object UpdateConfig {
      * Prevents downloading APKs from arbitrary or untrusted domains.
      */
     val allowedHosts: Set<String> by lazy {
-        val manifestHost = runCatching { URI(manifestUrl).host?.lowercase() }.getOrNull()
+        val manifestHost = runCatching { URI(manifestUrl).host?.lowercase(Locale.US) }.getOrNull()
         buildSet {
             if (!manifestHost.isNullOrBlank()) add(manifestHost)
         }

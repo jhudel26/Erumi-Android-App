@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val settings: UserSettings = UserSettings(),
     val syncSettings: SyncSettings = SyncSettings(),
+    val libraryUpdateSettings: com.erumi.nativeapp.core.notifications.LibraryUpdateSettings =
+        com.erumi.nativeapp.core.notifications.LibraryUpdateSettings(),
     val isSyncing: Boolean = false,
     val isTestingSync: Boolean = false,
     val cacheClearedMessage: String? = null,
@@ -34,6 +36,7 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     private val container = ErumiApplication.container(application)
     private val preferencesDataStore = container.userPreferencesDataStore
     private val syncManager = container.desktopSyncManager
+    private val libraryUpdatePrefs = container.libraryUpdatePreferences
     private val _uiState = MutableStateFlow(SettingsUiState())
     val uiState: StateFlow<SettingsUiState> = _uiState.asStateFlow()
     private var lastWifiOnly: Boolean? = null
@@ -44,13 +47,20 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
                 _uiState.update { it.copy(settings = s) }
                 if (lastWifiOnly != s.wifiOnlyDownloads) {
                     lastWifiOnly = s.wifiOnlyDownloads
-                    ErumiDownloadUtil.updateRequirements(getApplication(), s.wifiOnlyDownloads)
+                    viewModelScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                        ErumiDownloadUtil.updateRequirements(getApplication(), s.wifiOnlyDownloads)
+                    }
                 }
             }
         }
         viewModelScope.launch {
             syncManager.preferences.settingsFlow.collect { s ->
                 _uiState.update { it.copy(syncSettings = s) }
+            }
+        }
+        viewModelScope.launch {
+            libraryUpdatePrefs.settingsFlow.collect { s ->
+                _uiState.update { it.copy(libraryUpdateSettings = s) }
             }
         }
         checkBatteryOptimization()
@@ -99,9 +109,44 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
         }
     }
 
+    fun setLibraryUpdatesEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            libraryUpdatePrefs.setEnabled(enabled)
+            val updated = libraryUpdatePrefs.getSettings()
+            com.erumi.nativeapp.core.notifications.LibraryUpdateScheduler.syncSchedule(getApplication(), updated)
+        }
+    }
+
+    fun setLibraryUpdatesInterval(hours: Int) {
+        viewModelScope.launch {
+            libraryUpdatePrefs.setIntervalHours(hours)
+            val updated = libraryUpdatePrefs.getSettings()
+            com.erumi.nativeapp.core.notifications.LibraryUpdateScheduler.syncSchedule(getApplication(), updated)
+        }
+    }
+
+    fun setLibraryUpdatesWifiOnly(wifiOnly: Boolean) {
+        viewModelScope.launch {
+            libraryUpdatePrefs.setWifiOnly(wifiOnly)
+            val updated = libraryUpdatePrefs.getSettings()
+            com.erumi.nativeapp.core.notifications.LibraryUpdateScheduler.syncSchedule(getApplication(), updated)
+        }
+    }
+
+    fun checkLibraryUpdatesNow() {
+        com.erumi.nativeapp.core.notifications.LibraryUpdateScheduler.checkNow(getApplication())
+        _uiState.update { it.copy(cacheClearedMessage = "Checking your library for updates in the background...") }
+    }
+
     fun setAppTheme(theme: String) {
         viewModelScope.launch {
             preferencesDataStore.updateAppTheme(theme)
+        }
+    }
+
+    fun setThemeMode(mode: String) {
+        viewModelScope.launch {
+            preferencesDataStore.updateThemeMode(mode)
         }
     }
 

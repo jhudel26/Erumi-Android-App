@@ -42,7 +42,7 @@
 | **Consolidated Offline Downloads** | Media3 foreground `DownloadService` (`ErumiDownloadService`) for anime episodes (up to 3 parallel downloads + concurrent `.vtt` subtitle caching) and `WorkManager` (`MangaDownloadWorker`) for manhua chapters (up to 4 concurrent pages via `Semaphore(4)`), unified under one Downloads hub with dedicated offline detail views and Wi-Fi-only / battery optimization controls. |
 | **Anti-Hotlinking Pipeline** | Custom `DisguiseHeaderDataSource` strips prepended 1×1 PNG disguise headers (`\x89PNG...IEND`) from MPEG-TS segments on the fly (up to 64 KB buffered across packet boundaries), paired with `StreamRefererRegistry` (LRU 500) and centralized `MangaHttpClient.refererForImageUrl()`. |
 | **Optional LAN Desktop Sync** | Sync anime/manhua library, watch/read history, and read chapters with a companion desktop server over LAN/Wi-Fi via Google Play Services ML Kit **QR Code scanning** (no camera permission required) or manual URL + pairing code entry. |
-| **Custom Branded Polish** | System SplashScreen handoff to `ErumiSplashScreen`, 24-frame vsync-locked `RunningSpriteLoader` (`Canvas` + `withFrameMillis`), pull-to-refresh, shimmer loaders, offline empty states, and an interactive spotlight onboarding tour (`ErumiTourOverlay`). |
+| **Custom Branded Polish** | System SplashScreen handoff to `ErumiSplashScreen`, 24-frame vsync-locked `RunningSpriteLoader` (`Canvas` + `withFrameMillis`), pull-to-refresh, shimmer loaders, and offline empty states. |
 | **Cloudflare R2 Update Checker** | Checks `update.json` on app launch and on resume (6-hour throttle), validates HTTPS, allowed host, SHA-256 format, `publishedAt`, and optional `SHA256withECDSA` manifest signature, then opens the verified APK URL in the system browser. |
 
 ---
@@ -154,11 +154,11 @@ app/src/main/java/com/erumi/nativeapp/
 ├── shared/
 │   ├── domain/models/    # MediaChapter, MediaProgress
 │   ├── navigation/       # BaseNavGraph, BaseScreen, NavArgCodec (URL-safe Base64), transitions
-│   └── ui/               # MediaBottomNavBar, UnifiedHeroCarousel, ContinueMediaCard, MediaPosterCard, RunningSpriteLoader, ShimmerLoader, ErumiPullToRefresh, ErumiTourOverlay
+│   └── ui/               # MediaBottomNavBar, UnifiedHeroCarousel, ContinueMediaCard, MediaPosterCard, RunningSpriteLoader, ShimmerLoader, ErumiPullToRefresh
 ├── navigation/           # ErumiNavGraph (unified active graph), Screen
 ├── ui/                   # ErumiSplashScreen, ExperienceSelectorScreen (legacy), Theme (Dark Cinema & OLED Black), Type, Components
 ├── ErumiApplication.kt   # Application setup, AppContainer owner, Coil ImageLoaderFactory
-└── MainActivity.kt       # Edge-to-edge, SplashScreen handoff, tour trigger, UpdateDialogHost
+└── MainActivity.kt       # Edge-to-edge, SplashScreen handoff, UpdateDialogHost
 
 app/src/test/java/com/erumi/nativeapp/
 ├── CoreEnhancementsTest.kt
@@ -223,7 +223,6 @@ When `auto` mode is active (default), `MangaRepository` queries all 6 registered
 ### Preferences DataStores
 - `erumi_preferences` (`UserPreferencesDataStore`): quality, auto-next, default audio, subtitle language & size, skip intro toggle & duration, Wi-Fi-only downloads, app theme (`Dark Cinema` / `OLED Black`).
 - `erumi_manga_preferences` (`MangaPreferencesDataStore`): active source, reading mode, reading direction, image scale, fullscreen, auto-save, auto-scroll interval (`2–60s`), Wi-Fi-only downloads, download location.
-- `erumi_experience_prefs` (`ExperiencePreferences`): tutorial completion flags and legacy experience selector state.
 - `erumi_sync_preferences` (`SyncPreferences`): desktop server URL, pairing code, last sync timestamp/summary, pending read chapter URLs.
 - `erumi_update_prefs` (`UpdatePreferences`): last check timestamp, dismissed version code, legacy pending APK fields.
 
