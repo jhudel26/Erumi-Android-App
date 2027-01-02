@@ -128,13 +128,11 @@ class DetailViewModel(
         continueWatchingJob = viewModelScope.launch {
             libraryRepo.continueWatchingFlow.collect { list ->
                 val progress = list.firstOrNull { it.animeTitle.equals(animeTitle, ignoreCase = true) }
-                if (progress != null) {
-                    _uiState.update {
-                        it.copy(
-                            lastWatchedEpisode = progress.episodeNumber,
-                            lastWatchedPositionMs = progress.positionMs
-                        )
-                    }
+                _uiState.update {
+                    it.copy(
+                        lastWatchedEpisode = progress?.episodeNumber,
+                        lastWatchedPositionMs = progress?.positionMs ?: 0L
+                    )
                 }
             }
         }
@@ -162,11 +160,12 @@ class DetailViewModel(
                     .filter { it.animeTitle.equals(animeTitle, ignoreCase = true) }
                     .associateBy { it.episodeNumber }
                 _uiState.update { current ->
-                    // Preserve optimistic in-flight PENDING entries until Room catches up.
+                    // Preserve optimistic in-flight PENDING entries (streamUrl blank) until Room catches up.
                     val merged = filtered.toMutableMap()
                     current.downloadsMap.forEach { (epNum, item) ->
                         if (epNum !in merged &&
-                            (item.status == DownloadStatus.PENDING || item.status == DownloadStatus.FAILED)
+                            item.status == DownloadStatus.PENDING &&
+                            item.streamUrl.isBlank()
                         ) {
                             merged[epNum] = item
                         }
@@ -198,6 +197,7 @@ class DetailViewModel(
             val existing = current.downloadsMap[episodeNumber]
             if (existing?.status == DownloadStatus.COMPLETED ||
                 existing?.status == DownloadStatus.DOWNLOADING ||
+                existing?.status == DownloadStatus.QUEUED ||
                 existing?.status == DownloadStatus.PENDING
             ) {
                 current

@@ -6,11 +6,13 @@ import android.content.pm.PackageManager
 import android.content.pm.Signature
 import android.os.Build
 import android.util.Log
+import androidx.core.content.pm.PackageInfoCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileInputStream
 import java.security.MessageDigest
+import java.util.Locale
 
 sealed class ApkVerificationResult {
     data class Verified(val apkFile: File) : ApkVerificationResult()
@@ -36,10 +38,14 @@ class ApkVerifier(private val context: Context) {
                 return@withContext ApkVerificationResult.Rejected("Downloaded APK file is missing or empty.")
             }
 
-            // 1. SHA-256 verification
-            val expectedSha = manifest.sha256.trim().lowercase()
-            val actualSha = computeSha256(apkFile)
-            if (actualSha == null || !actualSha.equals(expectedSha, ignoreCase = true)) {
+            // 1. SHA-256 verification (constant-time compare)
+            val expectedSha = manifest.sha256.trim().lowercase(Locale.US)
+            val actualSha = computeSha256(apkFile)?.lowercase(Locale.US)
+            if (actualSha == null || !MessageDigest.isEqual(
+                    actualSha.toByteArray(Charsets.US_ASCII),
+                    expectedSha.toByteArray(Charsets.US_ASCII)
+                )
+            ) {
                 Log.e(UpdateConfig.TAG, "SHA-256 mismatch! expected=$expectedSha actual=$actualSha")
                 deleteQuietly(apkFile)
                 return@withContext ApkVerificationResult.Rejected(
@@ -47,7 +53,7 @@ class ApkVerifier(private val context: Context) {
                 )
             }
 
-            // 2. Archive PackageInfo & Package ID verification
+            // 2. Archive PackageInfo, Package ID & versionCode verification
             val archiveInfo = getArchivePackageInfo(apkFile)
             if (archiveInfo == null) {
                 deleteQuietly(apkFile)
@@ -64,6 +70,18 @@ class ApkVerifier(private val context: Context) {
                 deleteQuietly(apkFile)
                 return@withContext ApkVerificationResult.Rejected(
                     "Security check failed: APK package ID does not match this app."
+                )
+            }
+
+            val archiveVersionCode = PackageInfoCompat.getLongVersionCode(archiveInfo)
+            if (archiveVersionCode != manifest.versionCode.toLong()) {
+                Log.e(
+                    UpdateConfig.TAG,
+                    "versionCode mismatch! expected=${manifest.versionCode} actual=$archiveVersionCode"
+                )
+                deleteQuietly(apkFile)
+                return@withContext ApkVerificationResult.Rejected(
+                    "Security check failed: APK version does not match update manifest."
                 )
             }
 

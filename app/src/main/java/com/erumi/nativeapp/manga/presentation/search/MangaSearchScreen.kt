@@ -22,6 +22,8 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -151,7 +153,19 @@ class MangaSearchViewModel(application: Application) : AndroidViewModel(applicat
 
     private suspend fun performSearch(query: String, page: Int, reset: Boolean) {
         val trimmed = query.trim()
-        if (trimmed.isBlank()) return
+        if (trimmed.isBlank()) {
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    isLoadingMore = false,
+                    error = null,
+                    searched = false,
+                    results = emptyList(),
+                    hasNext = false
+                )
+            }
+            return
+        }
         if (reset) {
             _uiState.update {
                 it.copy(
@@ -199,6 +213,7 @@ fun MangaSearchScreen(
     val gridState = rememberLazyGridState()
     val currentState by rememberUpdatedState(state)
     val searchFocusRequester = remember { FocusRequester() }
+    val keyboardController = androidx.compose.ui.platform.LocalSoftwareKeyboardController.current
 
     LaunchedEffect(Unit) {
         if (state.query.isEmpty()) {
@@ -254,7 +269,10 @@ fun MangaSearchScreen(
             query = state.query,
             onQueryChange = viewModel::onQueryChange,
             placeholder = "Search manhua, manhwa, manga by title...",
-            onSearch = { viewModel.searchNow() },
+            onSearch = {
+                keyboardController?.hide()
+                viewModel.searchNow()
+            },
             modifier = Modifier.focusRequester(searchFocusRequester)
         )
 
@@ -325,7 +343,13 @@ fun MangaSearchScreen(
                         }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .verticalScroll(rememberScrollState())
+                            .padding(bottom = 16.dp)
+                    ) {
                         state.history.forEach { query ->
                             Row(
                                 modifier = Modifier

@@ -3,6 +3,14 @@ name: Release Android APK to Cloudflare R2
 on:
   release:
     types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-android-apk
+  cancel-in-progress: false
 
 jobs:
   build-and-publish:
@@ -21,9 +29,10 @@ jobs:
         env:
           KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
+          test -n "$KEYSTORE_BASE64" || { echo "ERROR: ANDROID_KEYSTORE_BASE64 is empty"; exit 1; }
           echo "$KEYSTORE_BASE64" | base64 -d > release-keystore.jks
 
-      - name: Build signed release APK
+      - name: Run unit tests & build signed release APK
         env:
           RELEASE_STORE_FILE: release-keystore.jks
           KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -32,23 +41,41 @@ jobs:
           UPDATE_MANIFEST_URL: ${{ secrets.UPDATE_MANIFEST_URL }}
           UPDATE_PUBLIC_KEY: ${{ secrets.UPDATE_PUBLIC_KEY }}
         run: |
-          ./gradlew assembleRelease --no-daemon \
-            -PUPDATE_MANIFEST_URL="$UPDATE_MANIFEST_URL" \
-            -PUPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY"
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest assembleRelease --no-daemon
+
+      - name: Verify APK signature
+        run: |
+          APK_PATH="app/build/outputs/apk/release/app-release.apk"
+          test -f "$APK_PATH" || { echo "ERROR: Release APK not found"; exit 1; }
+          APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n1)
+          test -n "$APKSIGNER" || { echo "ERROR: apksigner not found"; exit 1; }
+          "$APKSIGNER" verify --verbose "$APK_PATH"
 
       - name: Compute APK metadata & generate update.json
         id: meta
         env:
           UPDATE_DOMAIN: ${{ secrets.UPDATE_DOMAIN }}
           VERSION_TAG: ${{ github.event.release.tag_name }}
+          RELEASE_BODY: ${{ github.event.release.body }}
           UPDATE_PUBLIC_KEY: ${{ secrets.UPDATE_PUBLIC_KEY }}
           UPDATE_PRIVATE_KEY: ${{ secrets.UPDATE_PRIVATE_KEY }}
         run: |
+          test -n "$UPDATE_DOMAIN" || { echo "ERROR: UPDATE_DOMAIN is empty"; exit 1; }
           APK_PATH="app/build/outputs/apk/release/app-release.apk"
           SHA256=$(sha256sum "$APK_PATH" | awk '{print $1}')
           SIZE=$(stat -c%s "$APK_PATH")
+          GRADLE_VERSION_NAME=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
           VERSION_NAME="${VERSION_TAG#v}"
+          if [ -z "$VERSION_NAME" ]; then
+            VERSION_NAME="$GRADLE_VERSION_NAME"
+          fi
+          if [ "$VERSION_NAME" != "$GRADLE_VERSION_NAME" ]; then
+            echo "ERROR: Tag version ($VERSION_NAME) does not match app/build.gradle.kts versionName ($GRADLE_VERSION_NAME)"
+            exit 1
+          fi
           VERSION_CODE=$(grep -E "versionCode\s*=" app/build.gradle.kts | head -n1 | grep -oE "[0-9]+")
+          echo "$VERSION_CODE" | grep -qE '^[0-9]+$' || { echo "ERROR: Invalid versionCode: $VERSION_CODE"; exit 1; }
           PUBLISHED_AT=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           APK_NAME="erumi-v${VERSION_NAME}.apk"
           APK_URL="https://${UPDATE_DOMAIN}/android/releases/${APK_NAME}"
@@ -56,6 +83,10 @@ jobs:
 
           if [ -n "$UPDATE_PUBLIC_KEY" ] && [ -z "$UPDATE_PRIVATE_KEY" ]; then
             echo "ERROR: UPDATE_PUBLIC_KEY is set without UPDATE_PRIVATE_KEY; refusing to publish unsigned update.json."
+            exit 1
+          fi
+          if [ -z "$UPDATE_PUBLIC_KEY" ] && [ -n "$UPDATE_PRIVATE_KEY" ]; then
+            echo "ERROR: UPDATE_PRIVATE_KEY is set without UPDATE_PUBLIC_KEY; APK would not verify signatures."
             exit 1
           fi
 
@@ -70,7 +101,8 @@ jobs:
           mandatory = False
           min_supported = 5
           published_at = os.environ["PUBLISHED_AT"].strip()
-          release_notes = [f"Release {version_name}"]
+          body_lines = [l.strip("-* ").strip() for l in os.environ.get("RELEASE_BODY", "").splitlines() if l.strip()]
+          release_notes = body_lines[:10] if body_lines else [f"Release {version_name}"]
           file_size = int(os.environ["SIZE"])
 
           manifest = {
@@ -86,6 +118,7 @@ jobs:
           }
 
           private_key_pem = os.environ.get("UPDATE_PRIVATE_KEY", "").strip()
+          public_key_raw = os.environ.get("UPDATE_PUBLIC_KEY", "").strip()
           if private_key_pem:
               canonical = "\n".join([
                   str(version_code),
@@ -100,14 +133,31 @@ jobs:
               with tempfile.NamedTemporaryFile("w", delete=False) as key_file:
                   key_file.write(private_key_pem + "\n")
                   key_path = key_file.name
+              sig_path = None
+              pub_path = None
               try:
                   sig_der = subprocess.check_output(
                       ["openssl", "dgst", "-sha256", "-sign", key_path],
                       input=canonical.encode("utf-8"),
                   )
+                  with tempfile.NamedTemporaryFile("wb", delete=False) as sf:
+                      sf.write(sig_der)
+                      sig_path = sf.name
+                  pub_pem = public_key_raw if "BEGIN PUBLIC KEY" in public_key_raw else (
+                      "-----BEGIN PUBLIC KEY-----\n" + public_key_raw + "\n-----END PUBLIC KEY-----\n"
+                  )
+                  with tempfile.NamedTemporaryFile("w", delete=False) as pf:
+                      pf.write(pub_pem)
+                      pub_path = pf.name
+                  subprocess.check_call(
+                      ["openssl", "dgst", "-sha256", "-verify", pub_path, "-signature", sig_path],
+                      input=canonical.encode("utf-8"),
+                  )
                   manifest["signature"] = base64.b64encode(sig_der).decode("ascii")
               finally:
-                  os.unlink(key_path)
+                  for p in (key_path, sig_path, pub_path):
+                      if p and os.path.exists(p):
+                          os.unlink(p)
 
           with open("update.json", "w", encoding="utf-8") as out:
               json.dump(manifest, out, indent=2)
@@ -122,6 +172,7 @@ jobs:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
+          test -n "$R2_BUCKET" && test -n "$R2_ENDPOINT" || { echo "ERROR: R2_BUCKET or R2_ENDPOINT is empty"; exit 1; }
           aws s3 cp "${{ steps.meta.outputs.apk_name }}" "s3://${R2_BUCKET}/android/releases/${{ steps.meta.outputs.apk_name }}" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/vnd.android.package-archive"
@@ -133,7 +184,12 @@ jobs:
           R2_ENDPOINT: ${{ secrets.R2_ENDPOINT }}
           R2_BUCKET: ${{ secrets.R2_BUCKET }}
         run: |
+          test -n "$R2_BUCKET" && test -n "$R2_ENDPOINT" || { echo "ERROR: R2_BUCKET or R2_ENDPOINT is empty"; exit 1; }
           aws s3 cp update.json "s3://${R2_BUCKET}/android/update.json" \
             --endpoint-url "$R2_ENDPOINT" \
             --content-type "application/json" \
             --cache-control "no-cache, no-store, must-revalidate"
+
+      - name: Clean up release keystore
+        if: always()
+        run: rm -f release-keystore.jks

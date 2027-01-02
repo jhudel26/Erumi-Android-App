@@ -8,13 +8,17 @@ import java.util.Locale
 object StreamRefererRegistry {
     private const val MAX_ENTRIES = 500
     private val sharedDomainSuffixes = setOf(
-        "co.uk", "org.uk", "ac.uk", "gov.uk",
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk",
         "com.au", "net.au", "org.au",
         "co.jp", "ne.jp", "or.jp",
-        "com.br", "co.nz", "co.kr", "com.cn", "com.tw", "com.sg", "com.ph",
+        "co.in", "net.in", "org.in",
+        "com.mx", "co.za", "net.br", "com.br",
+        "co.nz", "co.kr", "com.cn", "com.tw", "com.sg", "com.ph",
         "r2.dev", "workers.dev", "pages.dev",
+        "b-cdn.net", "bunny.net", "amazonaws.com",
         "cloudfront.net", "akamaihd.net", "fastly.net", "azureedge.net",
-        "googleapis.com", "googleusercontent.com", "github.io", "vercel.app", "netlify.app"
+        "googleapis.com", "googleusercontent.com", "github.io", "vercel.app", "netlify.app",
+        "cloudflarestorage.com", "digitaloceanspaces.com"
     )
     private val referers: MutableMap<String, String> = Collections.synchronizedMap(
         object : LinkedHashMap<String, String>(64, 0.75f, true) {
@@ -26,7 +30,7 @@ object StreamRefererRegistry {
         val parts = host.split(".")
         if (parts.size < 2) return null
         val lastTwo = parts.takeLast(2).joinToString(".")
-        return if (lastTwo in sharedDomainSuffixes) {
+        return if (lastTwo in sharedDomainSuffixes || parts.last().length == 2 && parts[parts.size - 2].length <= 3) {
             null
         } else {
             lastTwo

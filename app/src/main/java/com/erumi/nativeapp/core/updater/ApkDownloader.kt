@@ -58,6 +58,7 @@ class ApkDownloader(
         try {
             val finalFile = targetApkFile(manifest.versionCode)
             val partFile = File(updatesDir(), "${finalFile.name}.part")
+            val validatorFile = File(updatesDir(), "${finalFile.name}.etag")
 
             // If a completed file already exists, return it so ApkVerifier can validate it.
             if (finalFile.exists() && finalFile.length() > 0L) {
@@ -66,17 +67,26 @@ class ApkDownloader(
 
             try {
                 val existingBytes = if (partFile.exists()) partFile.length() else 0L
+                val savedValidator = if (existingBytes > 0L && validatorFile.exists()) {
+                    runCatching { validatorFile.readText().trim() }.getOrNull()?.takeIf { it.isNotEmpty() }
+                } else {
+                    null
+                }
                 val requestBuilder = Request.Builder()
                     .url(manifest.apkUrl)
                     .get()
                 if (existingBytes > 0L) {
                     requestBuilder.header("Range", "bytes=$existingBytes-")
+                    if (savedValidator != null) {
+                        requestBuilder.header("If-Range", savedValidator)
+                    }
                 }
 
                 client.newCall(requestBuilder.build()).execute().use { response ->
                     // Handle 416 Range Not Satisfiable by restarting cleanly
                     if (response.code == 416) {
                         partFile.delete()
+                        validatorFile.delete()
                         return@withContext ApkDownloadResult.Error("Download state reset. Please retry.")
                     }
                     if (!response.isSuccessful && response.code != 206) {
@@ -92,10 +102,19 @@ class ApkDownloader(
                         ?.substringAfter("bytes ", "")
                         ?.substringBefore('-', "")
                         ?.toLongOrNull()
+                    val responseValidator = response.header("ETag")?.trim()?.takeIf { it.isNotEmpty() }
+                        ?: response.header("Last-Modified")?.trim()?.takeIf { it.isNotEmpty() }
+                    val validatorMatches = savedValidator == null || responseValidator == null ||
+                        savedValidator == responseValidator
                     val isResuming = response.code == 206 && existingBytes > 0L &&
+                        validatorMatches &&
                         (contentRangeStart == null || contentRangeStart == existingBytes)
                     if (!isResuming && partFile.exists()) {
                         partFile.delete()
+                        validatorFile.delete()
+                    }
+                    if (responseValidator != null) {
+                        runCatching { validatorFile.writeText(responseValidator) }
                     }
 
                     val contentLength = body.contentLength()
@@ -154,13 +173,14 @@ class ApkDownloader(
                     if (!partFile.renameTo(finalFile)) {
                         return@withContext ApkDownloadResult.Error("Failed to finalize downloaded APK.")
                     }
+                    runCatching { validatorFile.delete() }
 
                     onProgress(100, finalFile.length(), finalFile.length())
                     ApkDownloadResult.Success(finalFile)
                 }
             } catch (e: CancellationException) {
                 Log.i(UpdateConfig.TAG, "APK download cancelled")
-                ApkDownloadResult.Cancelled
+                throw e
             } catch (e: IOException) {
                 Log.w(UpdateConfig.TAG, "APK download IO error: ${e.message}", e)
                 ApkDownloadResult.Error("Download interrupted. Check your connection and retry.", e)

@@ -40,7 +40,7 @@ class AppContainer(context: Context) {
     val animeRepository: AnimeRepository by lazy {
         AnimeRepository(
             context = appContext,
-            allAnimeSource = aniListSource.let { allAnimeSource },
+            allAnimeSource = allAnimeSource,
             aniListSource = aniListSource,
             episodeResolver = episodeResolver
         )
@@ -73,6 +73,10 @@ class AppContainer(context: Context) {
 
     val syncPreferences: SyncPreferences by lazy {
         SyncPreferences(appContext)
+    }
+
+    val libraryUpdatePreferences: com.erumi.nativeapp.core.notifications.LibraryUpdatePreferences by lazy {
+        com.erumi.nativeapp.core.notifications.LibraryUpdatePreferences(appContext, gson = gson)
     }
 
     val desktopSyncManager: DesktopSyncManager by lazy {

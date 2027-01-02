@@ -107,8 +107,8 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
             val watchHtml = client.newCall(watchReq).execute().use { resp ->
                 if (!resp.isSuccessful) null else resp.body?.string()
             } ?: return@withContext null
-            val preferredEmbeds = mutableListOf<String>()
-            val fallbackEmbeds = mutableListOf<String>()
+            val preferredEmbeds = mutableListOf<Pair<String, String>>()
+            val fallbackEmbeds = mutableListOf<Pair<String, String>>()
 
             val panelMatcher = PANEL_PATTERN.matcher(watchHtml)
             while (panelMatcher.find()) {
@@ -118,12 +118,14 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                 val btnMatcher = BTN_PATTERN.matcher(panelMatcher.group(2) ?: "")
                 while (btnMatcher.find()) {
                     val videoUrl = btnMatcher.group(1) ?: continue
-                    targetList.add(android.text.Html.fromHtml(videoUrl, android.text.Html.FROM_HTML_MODE_LEGACY).toString())
+                    targetList.add(
+                        android.text.Html.fromHtml(videoUrl, android.text.Html.FROM_HTML_MODE_LEGACY).toString() to panelAudio
+                    )
                 }
             }
             val embedUrls = preferredEmbeds.ifEmpty { fallbackEmbeds }
 
-            for (embed in embedUrls) {
+            for ((embed, embedAudio) in embedUrls) {
                 if (!embed.startsWith("https://", ignoreCase = true) && !embed.startsWith("http://", ignoreCase = true)) continue
                 try {
                     val embedReq = Request.Builder()
@@ -148,7 +150,7 @@ class AniNekoSource(private val client: OkHttpClient = ApiClient.okHttpClient) :
                                 url = hlsUrl,
                                 directUrl = hlsUrl,
                                 quality = "Auto",
-                                audio = audio,
+                                audio = embedAudio,
                                 isHls = hlsUrl.contains("m3u8", ignoreCase = true),
                                 referer = origin
                             )

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +27,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -63,6 +65,10 @@ fun UpdateDialogHost(
     state: UpdateUiState,
     currentVersionName: String,
     currentVersionCode: Int,
+    onStartInAppUpdate: (UpdateManifest, Boolean) -> Unit,
+    onInstallVerifiedApk: (UpdateManifest, java.io.File, Boolean) -> Unit,
+    onRequestInstallPermission: () -> Unit,
+    onCancelDownload: () -> Unit,
     onOpenDownloadUrl: (UpdateManifest, Boolean) -> Unit,
     onRemindLater: (UpdateManifest) -> Unit,
     onRetry: () -> Unit,
@@ -72,6 +78,10 @@ fun UpdateDialogHost(
 
     val isMandatory = when (state) {
         is UpdateUiState.Available -> state.isMandatory
+        is UpdateUiState.Downloading -> state.isMandatory
+        is UpdateUiState.Verifying -> state.isMandatory
+        is UpdateUiState.PermissionRequired -> state.isMandatory
+        is UpdateUiState.ReadyToInstall -> state.isMandatory
         is UpdateUiState.Error -> state.isMandatory
         else -> false
     }
@@ -89,6 +99,7 @@ fun UpdateDialogHost(
             tonalElevation = 10.dp,
             modifier = Modifier
                 .fillMaxWidth()
+                .widthIn(max = 480.dp)
                 .border(1.dp, BorderSubtle, RoundedCornerShape(24.dp))
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -154,7 +165,7 @@ fun UpdateDialogHost(
                                 onClick = onDismiss,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TealPrimary,
-                                    contentColor = BgMain
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -226,7 +237,7 @@ fun UpdateDialogHost(
 
                         Spacer(modifier = Modifier.height(12.dp))
                         Text(
-                            text = "Downloads via your browser. Your library, history, and settings will be preserved.",
+                            text = "Downloads and verifies automatically inside Erumi. Your library, history, and settings will be preserved.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -239,19 +250,177 @@ fun UpdateDialogHost(
                         ) {
                             if (!state.isMandatory) {
                                 TextButton(onClick = { onRemindLater(state.manifest) }) {
-                                    Text("REMIND ME LATER", color = TextSecondary)
+                                    Text("LATER", color = TextSecondary)
                                 }
                                 Spacer(modifier = Modifier.width(8.dp))
                             }
                             Button(
-                                onClick = { onOpenDownloadUrl(state.manifest, state.isMandatory) },
+                                onClick = { onStartInAppUpdate(state.manifest, state.isMandatory) },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = TealPrimary,
-                                    contentColor = BgMain
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 ),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
                                 Text("UPDATE NOW", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    is UpdateUiState.Downloading -> {
+                        UpdateHeader(
+                            icon = Icons.Default.SystemUpdate,
+                            iconTint = TealPrimary,
+                            title = "Downloading v${state.manifest.versionName}"
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        if (state.totalBytes > 0L) {
+                            LinearProgressIndicator(
+                                progress = { (state.percent / 100f).coerceIn(0f, 1f) },
+                                color = TealPrimary,
+                                trackColor = BgCard,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${formatBytes(state.downloadedBytes)} / ${formatBytes(state.totalBytes)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                                Text(
+                                    text = "${state.percent}%",
+                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
+                                    color = TealLight
+                                )
+                            }
+                        } else {
+                            LinearProgressIndicator(
+                                color = TealPrimary,
+                                trackColor = BgCard,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(8.dp)
+                                    .clip(RoundedCornerShape(4.dp))
+                            )
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(
+                                text = "Downloaded ${formatBytes(state.downloadedBytes)}...",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
+                        }
+                        if (!state.isMandatory) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = onCancelDownload) {
+                                    Text("CANCEL", color = TextSecondary)
+                                }
+                            }
+                        }
+                    }
+
+                    is UpdateUiState.Verifying -> {
+                        UpdateHeader(
+                            icon = Icons.Default.SystemUpdate,
+                            iconTint = TealPrimary,
+                            title = "Verifying Update"
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            CircularProgressIndicator(
+                                color = TealPrimary,
+                                strokeWidth = 3.dp,
+                                modifier = Modifier.size(28.dp)
+                            )
+                            Text(
+                                text = "Checking SHA-256 hash and signing certificate...",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextSecondary
+                            )
+                        }
+                    }
+
+                    is UpdateUiState.PermissionRequired -> {
+                        UpdateHeader(
+                            icon = Icons.Default.SystemUpdate,
+                            iconTint = WarningAmber,
+                            title = "Permission Required"
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Allow Erumi to install unknown apps to complete the one-tap update. Your update is already downloaded and verified.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            if (!state.isMandatory) {
+                                TextButton(onClick = onDismiss) {
+                                    Text("CLOSE", color = TextSecondary)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Button(
+                                onClick = onRequestInstallPermission,
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = TealPrimary,
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("ALLOW & INSTALL", fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+
+                    is UpdateUiState.ReadyToInstall -> {
+                        UpdateHeader(
+                            icon = Icons.Default.CheckCircle,
+                            iconTint = SuccessGreen,
+                            title = "Ready to Install"
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "Erumi v${state.manifest.versionName} passed all security checks. Tap Install Now if the installer dialog was dismissed.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                        Spacer(modifier = Modifier.height(18.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            if (!state.isMandatory) {
+                                TextButton(onClick = onDismiss) {
+                                    Text("CLOSE", color = TextSecondary)
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                            }
+                            Button(
+                                onClick = { onInstallVerifiedApk(state.manifest, state.apkFile, state.isMandatory) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = TealPrimary,
+                                    contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
+                                ),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                Text("INSTALL NOW", fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -272,13 +441,20 @@ fun UpdateDialogHost(
                         Spacer(modifier = Modifier.height(20.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (!state.isMandatory) {
                                 TextButton(onClick = onDismiss) {
                                     Text("CLOSE", color = TextSecondary)
                                 }
-                                Spacer(modifier = Modifier.width(8.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                            }
+                            state.manifest?.let { fallbackManifest ->
+                                TextButton(onClick = { onOpenDownloadUrl(fallbackManifest, state.isMandatory) }) {
+                                    Text("BROWSER", color = TextSecondary)
+                                }
+                                Spacer(modifier = Modifier.width(4.dp))
                             }
                             if (state.canRetry || state.isMandatory) {
                                 OutlinedButton(
@@ -332,7 +508,7 @@ private fun UpdateHeader(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    tint = BgMain,
+                    tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                     modifier = Modifier.size(13.dp)
                 )
             }

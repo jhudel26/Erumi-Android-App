@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -388,11 +389,14 @@ fun SearchScreen(
             val includeAnime = filterMode == SearchMediaFilter.ALL || filterMode == SearchMediaFilter.ANIME
             val includeManga = filterMode == SearchMediaFilter.ALL || filterMode == SearchMediaFilter.MANHUA
 
+            val trimmedQuery = queryText.trim()
+            val animeMatchesQuery = animeState.query.trim().equals(trimmedQuery, ignoreCase = true)
+            val mangaMatchesQuery = mangaState.query.trim().equals(trimmedQuery, ignoreCase = true)
             val bothLoadedAndEmpty =
-                (!includeAnime || (!animeState.isSearching && animeState.error == null && uniqueAnimeResults.isEmpty())) &&
-                    (!includeManga || (!mangaState.isLoading && mangaState.error == null && uniqueMangaResults.isEmpty()))
+                (!includeAnime || (animeMatchesQuery && animeState.hasSearched && !animeState.isSearching && animeState.error == null && uniqueAnimeResults.isEmpty())) &&
+                    (!includeManga || (mangaMatchesQuery && mangaState.searched && !mangaState.isLoading && mangaState.error == null && uniqueMangaResults.isEmpty()))
 
-            if (bothLoadedAndEmpty && (animeState.hasSearched || mangaState.searched)) {
+            if (bothLoadedAndEmpty && trimmedQuery.isNotEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -424,9 +428,11 @@ fun SearchScreen(
             } else {
                 val shimmerBrush = rememberShimmerBrush()
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(3),
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(16.dp),
+                    columns = GridCells.Adaptive(112.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .navigationBarsPadding(),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
@@ -608,7 +614,7 @@ private fun SearchInlineError(
             Button(
                 onClick = onRetry,
                 shape = RoundedCornerShape(8.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary, contentColor = ErumiBackground)
+                colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary, contentColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary)
             ) {
                 Text("Retry", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
             }

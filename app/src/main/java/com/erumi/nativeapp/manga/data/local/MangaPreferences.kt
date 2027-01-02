@@ -23,68 +23,6 @@ import kotlinx.coroutines.flow.map
 import java.io.IOException
 
 private val Context.mangaDataStore: DataStore<Preferences> by preferencesDataStore(name = "erumi_manga_preferences")
-private val Context.experienceDataStore: DataStore<Preferences> by preferencesDataStore(name = "erumi_experience_prefs")
-
-enum class ErumiExperience {
-    SELECTOR,
-    ANIME,
-    MANGA
-}
-
-class ExperiencePreferences(private val context: Context) {
-    private object Keys {
-        val LAST_EXPERIENCE = stringPreferencesKey("last_experience")
-        val SKIP_SELECTOR = booleanPreferencesKey("skip_selector_on_launch")
-        val ANIME_TUTORIAL_COMPLETED = booleanPreferencesKey("anime_tutorial_completed")
-        val MANGA_TUTORIAL_COMPLETED = booleanPreferencesKey("manga_tutorial_completed")
-    }
-
-    val lastExperience: Flow<ErumiExperience> = context.experienceDataStore.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { prefs ->
-            when (prefs[Keys.LAST_EXPERIENCE]) {
-                ErumiExperience.ANIME.name -> ErumiExperience.ANIME
-                ErumiExperience.MANGA.name -> ErumiExperience.MANGA
-                else -> ErumiExperience.SELECTOR
-            }
-        }
-
-    val skipSelectorOnLaunch: Flow<Boolean> = context.experienceDataStore.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { it[Keys.SKIP_SELECTOR] ?: false }
-
-    val animeTutorialCompleted: Flow<Boolean> = context.experienceDataStore.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { it[Keys.ANIME_TUTORIAL_COMPLETED] ?: false }
-
-    val mangaTutorialCompleted: Flow<Boolean> = context.experienceDataStore.data
-        .catch { e -> if (e is IOException) emit(emptyPreferences()) else throw e }
-        .map { it[Keys.MANGA_TUTORIAL_COMPLETED] ?: false }
-
-    suspend fun setLastExperience(experience: ErumiExperience) {
-        context.experienceDataStore.edit {
-            it[Keys.LAST_EXPERIENCE] = experience.name
-        }
-    }
-
-    suspend fun setSkipSelectorOnLaunch(skip: Boolean) {
-        context.experienceDataStore.edit {
-            it[Keys.SKIP_SELECTOR] = skip
-        }
-    }
-
-    suspend fun setAnimeTutorialCompleted(completed: Boolean) {
-        context.experienceDataStore.edit {
-            it[Keys.ANIME_TUTORIAL_COMPLETED] = completed
-        }
-    }
-
-    suspend fun setMangaTutorialCompleted(completed: Boolean) {
-        context.experienceDataStore.edit {
-            it[Keys.MANGA_TUTORIAL_COMPLETED] = completed
-        }
-    }
-}
 
 class MangaPreferencesDataStore(private val context: Context) {
     private object Keys {
@@ -95,6 +33,8 @@ class MangaPreferencesDataStore(private val context: Context) {
         val FULLSCREEN = booleanPreferencesKey("fullscreen_reader")
         val AUTO_SAVE = booleanPreferencesKey("auto_save_progress")
         val AUTO_SCROLL_INTERVAL_SEC = intPreferencesKey("auto_scroll_interval_sec")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("reader_keep_screen_on")
+        val DIMMER_ALPHA = androidx.datastore.preferences.core.floatPreferencesKey("reader_dimmer_alpha")
         val WIFI_ONLY = booleanPreferencesKey("wifi_only_downloads")
         val DOWNLOAD_LOCATION = stringPreferencesKey("download_location")
     }
@@ -121,7 +61,9 @@ class MangaPreferencesDataStore(private val context: Context) {
                 fullscreen = prefs[Keys.FULLSCREEN] ?: true,
                 autoSaveProgress = prefs[Keys.AUTO_SAVE] ?: true,
                 autoScrollIntervalSec = (prefs[Keys.AUTO_SCROLL_INTERVAL_SEC] ?: DEFAULT_AUTO_SCROLL_SECONDS)
-                    .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS)
+                    .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS),
+                keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: false,
+                dimmerAlpha = (prefs[Keys.DIMMER_ALPHA] ?: 0f).coerceIn(0f, 0.6f)
             )
         }
 
@@ -147,6 +89,8 @@ class MangaPreferencesDataStore(private val context: Context) {
             it[Keys.AUTO_SAVE] = settings.autoSaveProgress
             it[Keys.AUTO_SCROLL_INTERVAL_SEC] = settings.autoScrollIntervalSec
                 .coerceIn(MIN_AUTO_SCROLL_SECONDS, MAX_AUTO_SCROLL_SECONDS)
+            it[Keys.KEEP_SCREEN_ON] = settings.keepScreenOn
+            it[Keys.DIMMER_ALPHA] = settings.dimmerAlpha.coerceIn(0f, 0.6f)
         }
     }
 

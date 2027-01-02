@@ -217,4 +217,47 @@ class DownloadsConsolidationTest {
         assertFalse(isRouteHidden("downloads", listOf("downloaded_manga_detail")))
         assertEquals(12.5f, parseChapterNumberFromName("Ch. 12.5 - Fight"))
     }
+
+    @Test
+    fun `consolidateMangaDownloads handles blank title fallback and failing sizeResolver`() {
+        val items = listOf(
+            MangaDownloadItem(
+                id = "dl_blank",
+                mangaId = "src:123",
+                sourceId = "src",
+                mangaTitle = "   ",
+                chapterId = "ch1",
+                chapterUrl = "https://example.com/ch1",
+                chapterName = "Chapter 1",
+                coverUrl = null,
+                status = MangaDownloadStatus.COMPLETED,
+                progress = 100,
+                localDir = "/nonexistent/dir",
+                error = null,
+                createdAt = 1L
+            ),
+            MangaDownloadItem(
+                id = "dl_pending",
+                mangaId = "src:123",
+                sourceId = "src",
+                mangaTitle = "   ",
+                chapterId = "ch2",
+                chapterUrl = "https://example.com/ch2",
+                chapterName = "Chapter 2",
+                coverUrl = null,
+                status = MangaDownloadStatus.PENDING,
+                progress = 0,
+                localDir = null,
+                error = null,
+                createdAt = 2L
+            )
+        )
+        val groups = consolidateMangaDownloads(items) { throw IllegalStateException("boom") }
+        assertEquals(1, groups.size)
+        val grp = groups.first()
+        assertEquals("src:123", grp.groupKey)
+        assertEquals(0L, grp.totalBytes)
+        assertEquals(1, grp.completedCount)
+        assertEquals(0, grp.overallProgress)
+    }
 }

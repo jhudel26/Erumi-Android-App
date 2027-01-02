@@ -1,6 +1,7 @@
 package com.erumi.nativeapp.core.utils
 
 import java.text.Normalizer
+import java.util.Locale
 
 object FuzzyMatcher {
 
@@ -66,7 +67,7 @@ object FuzzyMatcher {
     }
 
     fun cleanForSearch(query: String): String {
-        return normalizeForMatching(query).lowercase()
+        return normalizeForMatching(query).lowercase(Locale.ROOT)
             .replace(APOSTROPHE_REGEX, "")
             .replace(NON_ALNUM_REGEX, " ")
             .replace(MULTI_SPACE_REGEX, " ")
@@ -110,13 +111,13 @@ object FuzzyMatcher {
     }
 
     fun cleanWords(s: String): List<String> {
-        val normalized = normalizeForMatching(s).lowercase()
+        val normalized = normalizeForMatching(s).lowercase(Locale.ROOT)
         val raw = WORD_REGEX.findAll(normalized).map { it.value }.toList()
         return raw.filter { it !in STOP_WORDS && (it.length > 1 || it.all { c -> c.isDigit() }) }
     }
 
     fun parseSeasonAndPart(title: String): SeasonPartInfo {
-        val s = title.lowercase()
+        val s = title.lowercase(Locale.ROOT)
         var season: Int? = null
         var part: Int? = null
 
@@ -141,7 +142,7 @@ object FuzzyMatcher {
             val mSuffixNum = SEASON_SUFFIX_NUM_REGEX.find(s)
             if (mSuffixNum != null) {
                 val matchStart = mSuffixNum.range.first
-                val beforeMatch = s.substring(0, matchStart).lowercase()
+                val beforeMatch = s.substring(0, matchStart).lowercase(Locale.ROOT)
                 // Don't match if preceded by "part" or "cour" as a standalone word
                 if (!Regex("""\b(?:part|cour)\s*$""").containsMatchIn(beforeMatch)) {
                     season = mSuffixNum.groupValues[1].toIntOrNull()
@@ -152,7 +153,7 @@ object FuzzyMatcher {
                 val mSuffixRoman = SEASON_SUFFIX_ROMAN_REGEX.find(s)
                 if (mSuffixRoman != null) {
                     val matchStart = mSuffixRoman.range.first
-                    val beforeMatch = s.substring(0, matchStart).lowercase()
+                    val beforeMatch = s.substring(0, matchStart).lowercase(Locale.ROOT)
                     // Don't match if preceded by "part" or "cour" as a standalone word
                     if (!Regex("""\b(?:part|cour)\s*$""").containsMatchIn(beforeMatch)) {
                         season = ROMAN_MAP[mSuffixRoman.groupValues[1]]
@@ -170,7 +171,7 @@ object FuzzyMatcher {
                 ("yuukaku-hen" in s || "entertainment district" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 2
                 ("katanakaji no sato" in s || "swordsmith village" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 3
                 ("hashira geiko" in s || "hashira training" in s) && ("demon slayer" in s || "kimetsu" in s) -> season = 4
-                "thousand-year blood war" in s || "sennen kessen-hen" in s -> season = 2
+                ("thousand-year blood war" in s || "sennen kessen-hen" in s) && "bleach" in s -> season = 2
                 "final season" in s && ("attack on titan" in s || "shingeki" in s) -> season = 4
             }
         }
@@ -207,8 +208,8 @@ object FuzzyMatcher {
     }
 
     fun titleSimilarity(a: String, b: String): Double {
-        val sa = a.lowercase().trim()
-        val sb = b.lowercase().trim()
+        val sa = a.lowercase(Locale.ROOT).trim()
+        val sb = b.lowercase(Locale.ROOT).trim()
         if (sa == sb) return 1.0
         if (sa.isEmpty() || sb.isEmpty()) return 0.0
 
@@ -236,9 +237,9 @@ object FuzzyMatcher {
     }
 
     fun isValidTitleMatch(query: String, candidateName: String, candidateSlug: String = ""): Boolean {
-        val qLower = normalizeForMatching(query).lowercase().trim()
-        val cLower = normalizeForMatching(candidateName).lowercase().trim()
-        val cSlug = normalizeForMatching(candidateSlug).lowercase().trim()
+        val qLower = normalizeForMatching(query).lowercase(Locale.ROOT).trim()
+        val cLower = normalizeForMatching(candidateName).lowercase(Locale.ROOT).trim()
+        val cSlug = normalizeForMatching(candidateSlug).lowercase(Locale.ROOT).trim()
 
         if (qLower.isEmpty() || cLower.isEmpty()) return false
 
@@ -250,8 +251,8 @@ object FuzzyMatcher {
         if (qLower == cLower || qLower == cSlug) return true
 
         // Reject TV/OVA/Movie/Special cross-matches unless the query asks for the same special type.
-        val qSpecial = SPECIAL_REGEX.find(qLower)?.groupValues?.getOrNull(1)?.lowercase()
-        val cSpecial = SPECIAL_REGEX.find(cCombined)?.groupValues?.getOrNull(1)?.lowercase()
+        val qSpecial = SPECIAL_REGEX.find(qLower)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
+        val cSpecial = SPECIAL_REGEX.find(cCombined)?.groupValues?.getOrNull(1)?.lowercase(Locale.ROOT)
         if (qSpecial != cSpecial && (qSpecial != null || cSpecial != null)) {
             return false
         }
@@ -306,9 +307,9 @@ object FuzzyMatcher {
         candidateName: String,
         candidateSlug: String = ""
     ): Double {
-        val lowerQ = normalizeForMatching(query).lowercase().trim()
-        val nameL = normalizeForMatching(candidateName).lowercase().trim()
-        val slugL = normalizeForMatching(candidateSlug).lowercase().trim()
+        val lowerQ = normalizeForMatching(query).lowercase(Locale.ROOT).trim()
+        val nameL = normalizeForMatching(candidateName).lowercase(Locale.ROOT).trim()
+        val slugL = normalizeForMatching(candidateSlug).lowercase(Locale.ROOT).trim()
         val slugText = slugL.replace('-', ' ')
         val fullCandidate = "$nameL $slugText".trim()
 
@@ -411,8 +412,8 @@ object FuzzyMatcher {
             score -= 200_000
         }
 
-        val showType = (type ?: "").uppercase()
-        val showStatus = (status ?: "").uppercase()
+        val showType = (type ?: "").uppercase(Locale.ROOT)
+        val showStatus = (status ?: "").uppercase(Locale.ROOT)
         val isTv = showType in listOf("TV", "TV_SHORT")
         val isAiring = showStatus in listOf("RELEASING", "NOT_YET_RELEASED", "UPCOMING")
 

@@ -49,8 +49,15 @@ class EpisodeResolver(
     private fun nowMs(): Long = SystemClock.elapsedRealtime()
 
     fun invalidateStream(animeTitle: String, episodeNumber: Int, audio: String) {
-        val key = "${animeTitle.trim()}-$episodeNumber-$audio".lowercase(Locale.US)
+        val key = "${animeTitle.trim()}-$episodeNumber-${audio.trim()}".lowercase(Locale.US)
         streamMemoryCache.remove(key)
+    }
+
+    fun clearAllCaches() {
+        synchronized(episodesMemoryCache) { episodesMemoryCache.clear() }
+        synchronized(streamMemoryCache) { streamMemoryCache.clear() }
+        synchronized(aliasesMemoryCache) { aliasesMemoryCache.clear() }
+        synchronized(anilistEpisodeCountCache) { anilistEpisodeCountCache.clear() }
     }
 
     private fun <T> getValidCached(cache: MutableMap<String, TimedEntry<T>>, key: String, ttlMs: Long): T? {

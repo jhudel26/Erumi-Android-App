@@ -9,7 +9,7 @@
     @androidx.room.* *;
 }
 -keep class com.erumi.nativeapp.core.database.entity.** { *; }
--keep class com.erumi.nativeapp.manga.data.local.** { *; }
+-keep class com.erumi.nativeapp.manga.data.local.*Entity { *; }
 
 # Gson TypeTokens & Serialized Models
 -keep class * extends com.google.gson.reflect.TypeToken
@@ -19,13 +19,16 @@
 -keep class com.erumi.nativeapp.domain.model.** { *; }
 -keep class com.erumi.nativeapp.manga.domain.models.** { *; }
 -keep class com.erumi.nativeapp.core.updater.UpdateManifest { *; }
--keep class com.erumi.nativeapp.core.sync.** { *; }
--keep class com.erumi.nativeapp.core.image.providers.** { *; }
+-keep class com.erumi.nativeapp.core.sync.Sync* { *; }
 
 # Media3 / ExoPlayer & Custom DataSources / Services
--keep class com.erumi.nativeapp.core.network.** { *; }
+-keep class com.erumi.nativeapp.core.network.DisguiseHeaderDataSource { *; }
+-keep class com.erumi.nativeapp.core.network.ErumiDataSourceFactory { *; }
 -keep class com.erumi.nativeapp.core.download.ErumiDownloadService { *; }
 -keep class com.erumi.nativeapp.manga.data.download.MangaDownloadWorker { *; }
+
+# Preserve source/line numbers for readable release crash stack traces
+-keepattributes SourceFile,LineNumberTable
 
 # Suppress benign third-party reflection / platform warnings
 -dontwarn okhttp3.**
@@ -33,4 +36,4 @@
 -dontwarn org.jsoup.**
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
--dontwarn org.openjsse.
+-dontwarn org.openjsse.**

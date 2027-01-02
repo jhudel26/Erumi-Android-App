@@ -182,22 +182,32 @@ class ManganatoSource(
                 author = author,
                 artist = author,
                 chapterCount = chapters.size,
-                updatedAt = chapters.firstOrNull()?.uploadedAt
+                updatedAt = chapters.firstOrNull()?.uploadedAt,
+                prefetchedChapters = chapters
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato details", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato details", it)
+            }
         )
     }
 
     override suspend fun getChapters(mangaUrl: String): MangaResult<List<MangaChapter>> = withContext(Dispatchers.IO) {
         runCatching {
             val absolute = absolutize(mangaUrl)
+            val slug = absolute.substringAfter("/manga/").substringBefore('/').substringBefore('?')
+            val fromApi = parseChaptersFromJson(slug)
+            if (!fromApi.isNullOrEmpty()) return@runCatching fromApi
             val doc = fetchDocument(absolute)
-            parseChapters(doc, absolute)
+            parseChaptersFromDoc(doc, slug)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato chapters", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato chapters", it)
+            }
         )
     }
 
@@ -218,7 +228,10 @@ class ManganatoSource(
             }
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato pages", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato pages", it)
+            }
         )
     }
 
@@ -235,7 +248,10 @@ class ManganatoSource(
             MangaPagedResult(items, hasNext)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load Manganato manga list", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load Manganato manga list", it)
+            }
         )
     }
 
@@ -266,58 +282,111 @@ class ManganatoSource(
 
     private fun parseChaptersFromJson(slug: String): List<MangaChapter>? {
         return runCatching {
-            val apiUrl = "$BASE_URL/api/manga/$slug/chapters"
-            val request = Request.Builder()
-                .url(apiUrl)
-                .get()
-                .header("User-Agent", MangaHttpClient.USER_AGENT)
-                .header("Accept", "application/json, text/plain, */*")
-                .header("Referer", "$BASE_URL/manga/$slug")
-                .build()
+            val allChapters = LinkedHashMap<String, MangaChapter>()
+            val pageSize = 500
+            var offset = 0
+            var pagesFetched = 0
+            val maxPages = 50 // Safety cap: up to 25,000 chapters
 
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) return@runCatching null
-                val body = response.body?.string() ?: return@runCatching null
-                val root = JsonParser.parseString(body).asJsonObject
-                if (!root.has("success") || !root.get("success").asBoolean) return@runCatching null
-                val data = root.getAsJsonObject("data") ?: return@runCatching null
-                val chapterArray = data.getAsJsonArray("chapters") ?: return@runCatching null
+            while (pagesFetched < maxPages) {
+                val apiUrl = "$BASE_URL/api/manga/$slug/chapters?limit=$pageSize&offset=$offset"
+                val request = Request.Builder()
+                    .url(apiUrl)
+                    .get()
+                    .header("User-Agent", MangaHttpClient.USER_AGENT)
+                    .header("Accept", "application/json, text/plain, */*")
+                    .header("Referer", "$BASE_URL/manga/$slug")
+                    .build()
 
-                val list = mutableListOf<MangaChapter>()
-                for (el in chapterArray) {
-                    val obj = el.asJsonObject
-                    val chName = obj.get("chapter_name")?.asString.orEmpty()
-                    val chSlug = obj.get("chapter_slug")?.asString.orEmpty()
-                    val chNum = if (obj.has("chapter_num") && !obj.get("chapter_num").isJsonNull) {
-                        obj.get("chapter_num").asFloat
-                    } else null
-                    val updatedAt = runCatching {
-                        java.time.Instant.parse(obj.get("updated_at")?.asString).toEpochMilli()
-                    }.getOrNull()
-                    val chUrl = "$BASE_URL/manga/$slug/$chSlug"
+                val pageResult = client.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) return@use null
+                    val body = response.body?.string() ?: return@use null
+                    parseChapterApiPage(slug, body)
+                } ?: break
 
-                    list.add(
-                        MangaChapter(
-                            id = "$ID:$slug/$chSlug",
-                            mangaId = "$ID:$slug",
-                            sourceId = ID,
-                            url = chUrl,
-                            name = chName,
-                            number = chNum,
-                            uploadedAt = updatedAt
-                        )
-                    )
+                if (pageResult.chapters.isEmpty()) break
+                pageResult.chapters.forEach { chapter ->
+                    allChapters.putIfAbsent(chapter.url, chapter)
                 }
-                list
+                pagesFetched++
+
+                val nextOffset = offset + pageResult.rawCount
+                val reachedEnd = !pageResult.hasMore ||
+                    (pageResult.total > 0 && nextOffset >= pageResult.total) ||
+                    pageResult.rawCount <= 0
+                if (reachedEnd) break
+                offset = nextOffset
             }
+
+            allChapters.values.toList().takeIf { it.isNotEmpty() }
         }.getOrNull()
+    }
+
+    internal data class ParsedChapterApiPage(
+        val chapters: List<MangaChapter>,
+        val rawCount: Int,
+        val total: Int,
+        val hasMore: Boolean
+    )
+
+    internal fun parseChapterApiPage(slug: String, jsonBody: String): ParsedChapterApiPage? {
+        val root = JsonParser.parseString(jsonBody).asJsonObject
+        if (!root.has("success") || !root.get("success").asBoolean) return null
+        val data = root.getAsJsonObject("data") ?: return null
+        val chapterArray = data.getAsJsonArray("chapters") ?: return null
+
+        val list = mutableListOf<MangaChapter>()
+        for (el in chapterArray) {
+            if (!el.isJsonObject) continue
+            val obj = el.asJsonObject
+            val chName = obj.get("chapter_name")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            val chSlug = obj.get("chapter_slug")?.takeIf { !it.isJsonNull }?.asString.orEmpty()
+            if (chSlug.isBlank()) continue
+            val chNum = obj.get("chapter_num")?.takeIf { !it.isJsonNull }?.let {
+                runCatching { it.asFloat }.getOrNull()
+            }
+            val updatedAt = obj.get("updated_at")?.takeIf { !it.isJsonNull }?.asString?.let { ts ->
+                runCatching { java.time.Instant.parse(ts).toEpochMilli() }.getOrNull()
+            }
+            val chUrl = "$BASE_URL/manga/$slug/$chSlug"
+
+            list.add(
+                MangaChapter(
+                    id = "$ID:$slug/$chSlug",
+                    mangaId = "$ID:$slug",
+                    sourceId = ID,
+                    url = chUrl,
+                    name = chName.ifBlank { chSlug },
+                    number = chNum,
+                    uploadedAt = updatedAt
+                )
+            )
+        }
+
+        val pagination = data.getAsJsonObject("pagination")
+        val total = pagination?.get("total")?.takeIf { !it.isJsonNull }?.let {
+            runCatching { it.asInt }.getOrNull()
+        } ?: list.size
+        val hasMore = pagination?.get("has_more")?.takeIf { !it.isJsonNull }?.let {
+            runCatching { it.asBoolean }.getOrNull()
+        } ?: false
+
+        return ParsedChapterApiPage(
+            chapters = list,
+            rawCount = chapterArray.size(),
+            total = total,
+            hasMore = hasMore
+        )
     }
 
     private fun parseChapters(doc: Document, mangaUrl: String): List<MangaChapter> {
         val slug = mangaUrl.substringAfter("/manga/").substringBefore('/').substringBefore('?')
         val fromApi = parseChaptersFromJson(slug)
         if (!fromApi.isNullOrEmpty()) return fromApi
+        return parseChaptersFromDoc(doc, slug)
+    }
 
+    private fun parseChaptersFromDoc(doc: Document, slug: String): List<MangaChapter> {
         val mangaId = "$ID:$slug"
         return doc.select(".row-content-chapter li a, .chapter-name, a[href*=/manga/$slug/chapter-]").mapNotNull { anchor ->
             val href = absolutize(anchor.attr("abs:href").ifBlank { anchor.attr("href") })

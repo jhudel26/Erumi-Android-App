@@ -174,7 +174,10 @@ class MangaDexSource(
             )
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load MangaDex details", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load MangaDex details", it)
+            }
         )
     }
 
@@ -245,7 +248,10 @@ class MangaDexSource(
             chapters.distinctBy { it.id }
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load MangaDex chapters", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load MangaDex chapters", it)
+            }
         )
     }
 
@@ -268,7 +274,10 @@ class MangaDexSource(
             pages
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to load MangaDex pages", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to load MangaDex pages", it)
+            }
         )
     }
 
@@ -332,7 +341,10 @@ class MangaDexSource(
             MangaPagedResult(mangas, hasNext)
         }.fold(
             onSuccess = { MangaResult.Success(it) },
-            onFailure = { MangaResult.Error(it.message ?: "Failed to fetch MangaDex manga list", it) }
+            onFailure = {
+                if (it is kotlinx.coroutines.CancellationException) throw it
+                MangaResult.Error(it.message ?: "Failed to fetch MangaDex manga list", it)
+            }
         )
     }
 
@@ -415,14 +427,14 @@ class MangaDexSource(
         const val BASE_URL = "https://mangadex.org"
         private const val API_BASE = "https://api.mangadex.org"
         private const val COVERS_BASE = "https://uploads.mangadex.org/covers"
-        private const val USER_AGENT = "ErumiNative/1.0.0 (Android; mobile)"
+        private val USER_AGENT = MangaHttpClient.MANGADEX_USER_AGENT
         private const val PAGE_LIMIT = 20
 
         val GENRES = listOf(
             "Action", "Adventure", "Comedy", "Drama", "Fantasy", "Horror",
             "Mystery", "Psychological", "Romance", "Sci-Fi", "Slice of Life",
             "Sports", "Supernatural", "Thriller", "Isekai", "Historical",
-            "Martial Arts", "School Life"
+            "Martial Arts"
         )
 
         private val GENRE_TO_TAG_ID = mapOf(

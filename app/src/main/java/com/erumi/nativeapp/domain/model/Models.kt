@@ -125,5 +125,6 @@ data class UserSettings(
     val skipIntro: Boolean = true,
     val skipIntroSeconds: Int = 85,
     val wifiOnlyDownloads: Boolean = false,
-    val appTheme: String = Constants.DEFAULT_APP_THEME
+    val appTheme: String = Constants.DEFAULT_APP_THEME,
+    val themeMode: String = Constants.DEFAULT_THEME_MODE
 )

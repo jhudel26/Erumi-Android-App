@@ -14,7 +14,10 @@ local.properties
 *.jks
 *.keystore
 keystore.properties
-key
+/key
+
+# Claude local settings
+.claude/settings.local.json
 
 # Logs
 *.log
@@ -26,10 +29,9 @@ Thumbs.db
 # APK and release artifacts
 *.apk
 *.aab
-**/release/
-**/debug/
-app/release/
-app/debug/
+*.dm
+/app/release/
+/app/debug/
 
 # Temporary sprite assets
 running sprite/

@@ -2,13 +2,20 @@ package com.erumi.nativeapp.manga.presentation.reader
 
 import android.app.Application
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,19 +45,29 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.List
 import androidx.compose.material.icons.automirrored.filled.NavigateBefore
 import androidx.compose.material.icons.automirrored.filled.NavigateNext
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BrokenImage
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DownloadDone
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -71,6 +88,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -120,7 +138,6 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.net.URLDecoder
 import kotlin.math.roundToInt
 
 data class ReaderArgs(
@@ -278,11 +295,10 @@ class MangaReaderViewModel(
         super.onCleared()
     }
 
-    private fun scheduleSave(index: Int) {
+    private fun scheduleSave(@Suppress("UNUSED_PARAMETER") index: Int) {
         saveJob?.cancel()
         saveJob = viewModelScope.launch {
             delay(800)
-            _uiState.update { it.copy(currentPage = index) }
             saveNow()
         }
     }
@@ -336,8 +352,39 @@ fun MangaReaderScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var showSettings by remember { mutableStateOf(false) }
+    var showChapterPicker by remember { mutableStateOf(false) }
+    var seekRequest by remember { mutableStateOf<Pair<Int, Int>?>(null) }
+    var sliderDragPage by remember { mutableStateOf<Float?>(null) }
     val context = androidx.compose.ui.platform.LocalContext.current
-    val activity = remember(context) { context as? android.app.Activity }
+    val activity = remember(context) {
+        var ctx: android.content.Context? = context
+        while (ctx is android.content.ContextWrapper) {
+            if (ctx is android.app.Activity) break
+            ctx = ctx.baseContext
+        }
+        ctx as? android.app.Activity
+    }
+
+    // Preload upcoming 3 pages via Coil so scrolling/swiping feels instant
+    LaunchedEffect(state.currentPage, state.pages) {
+        if (state.pages.isEmpty()) return@LaunchedEffect
+        val loader = coil.Coil.imageLoader(context)
+        val start = (state.currentPage + 1).coerceAtLeast(0)
+        val end = (state.currentPage + 3).coerceAtMost(state.pages.lastIndex)
+        for (idx in start..end) {
+            val url = state.pages[idx].imageUrl
+            if (url.isBlank() || url.startsWith("file://") || url.startsWith("/")) continue
+            val referer = MangaHttpClient.refererForImageUrl(url)
+            val req = ImageRequest.Builder(context)
+                .data(url)
+                .setParameter("retryKey", 0)
+                .setHeader("User-Agent", MangaHttpClient.userAgentForImageUrl(url))
+                .setHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
+                .apply { if (referer != null) setHeader("Referer", referer) }
+                .build()
+            loader.enqueue(req)
+        }
+    }
 
     DisposableEffect(state.controlsVisible, state.settings.fullscreen) {
         activity?.let { act ->
@@ -364,9 +411,10 @@ fun MangaReaderScreen(
             }
         }
     }
-    DisposableEffect(state.autoScrollEnabled) {
+    val shouldKeepScreenOn = state.autoScrollEnabled || state.settings.keepScreenOn
+    DisposableEffect(shouldKeepScreenOn) {
         activity?.window?.let { window ->
-            if (state.autoScrollEnabled) {
+            if (shouldKeepScreenOn) {
                 window.addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             } else {
                 window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -375,12 +423,19 @@ fun MangaReaderScreen(
         onDispose { }
     }
     BackHandler {
-        viewModel.saveNow()
-        onBack()
+        when {
+            showChapterPicker -> showChapterPicker = false
+            showSettings -> showSettings = false
+            else -> {
+                viewModel.saveNow()
+                onBack()
+            }
+        }
     }
 
     val autoScrollActive = state.autoScrollEnabled &&
         !showSettings &&
+        !showChapterPicker &&
         !state.isLoading &&
         state.error == null &&
         state.pages.isNotEmpty()
@@ -406,12 +461,13 @@ fun MangaReaderScreen(
                         label = "Loading chapter..."
                     )
                 }
-                state.error != null -> MangaErrorState(state.error!!, onRetry = viewModel::load)
+                state.error != null -> MangaErrorState(state.error.orEmpty(), onRetry = viewModel::load)
                 else -> {
                     if (state.settings.readingMode == MangaReadingMode.VERTICAL) {
                         VerticalReader(
                             pages = state.pages,
                             initialPage = state.currentPage,
+                            seekRequest = seekRequest,
                             scaleMode = state.settings.imageScale,
                             autoScrollActive = autoScrollActive,
                             autoScrollIntervalSec = state.settings.autoScrollIntervalSec,
@@ -435,6 +491,7 @@ fun MangaReaderScreen(
                         HorizontalReader(
                             pages = state.pages,
                             initialPage = state.currentPage,
+                            seekRequest = seekRequest,
                             rtl = state.settings.readingDirection == MangaReadingDirection.RTL,
                             scaleMode = state.settings.imageScale,
                             autoScrollActive = autoScrollActive,
@@ -448,7 +505,20 @@ fun MangaReaderScreen(
             }
         }
 
-        if (state.controlsVisible) {
+        if (state.settings.dimmerAlpha > 0f) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = state.settings.dimmerAlpha.coerceIn(0f, 0.6f)))
+            )
+        }
+
+        AnimatedVisibility(
+            visible = state.controlsVisible,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { -it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { -it / 2 },
+            modifier = Modifier.align(Alignment.TopCenter)
+        ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -459,7 +529,6 @@ fun MangaReaderScreen(
                             .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
                     )
                     .padding(horizontal = 8.dp, vertical = 8.dp)
-                    .align(Alignment.TopCenter)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = {
@@ -468,9 +537,25 @@ fun MangaReaderScreen(
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ErumiPrimaryText)
                     }
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(argsEncoded.title, color = ErumiPrimaryText, maxLines = 1, fontWeight = FontWeight.SemiBold)
-                        Text(argsEncoded.chapterName, color = ErumiSecondaryText, fontSize = 12.sp)
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            text = argsEncoded.title,
+                            color = ErumiPrimaryText,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = argsEncoded.chapterName,
+                            color = ErumiSecondaryText,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                        )
                     }
                     Surface(
                         color = if (state.autoScrollEnabled) ErumiPrimary.copy(alpha = 0.18f) else Color.White.copy(alpha = 0.08f),
@@ -503,7 +588,10 @@ fun MangaReaderScreen(
                             )
                         }
                     }
-                    IconButton(onClick = { showSettings = !showSettings }) {
+                    IconButton(onClick = {
+                        showChapterPicker = false
+                        showSettings = !showSettings
+                    }) {
                         Icon(Icons.Default.Settings, contentDescription = "Settings", tint = ErumiPrimaryText)
                     }
                 }
@@ -523,7 +611,8 @@ fun MangaReaderScreen(
         // end-of-chapter navigation row, so showing this overlay too would duplicate the buttons.
         val isEndOfChapter = state.pages.isNotEmpty() &&
                 state.currentPage >= state.pages.lastIndex &&
-                state.settings.readingMode != MangaReadingMode.VERTICAL
+                state.settings.readingMode != MangaReadingMode.VERTICAL &&
+                !state.controlsVisible
         if (isEndOfChapter) {
             Row(
                 modifier = Modifier
@@ -589,7 +678,7 @@ fun MangaReaderScreen(
             }
         }
 
-        if (state.autoScrollEnabled && !state.isLoading && state.error == null && !showSettings) {
+        if (state.autoScrollEnabled && !state.isLoading && state.error == null && !showSettings && !showChapterPicker && !state.controlsVisible) {
             Surface(
                 color = Color.Black.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(50),
@@ -648,7 +737,264 @@ fun MangaReaderScreen(
             }
         }
 
+        val showBottomHud = state.controlsVisible && state.pages.isNotEmpty() && !showSettings && !showChapterPicker
+        val prevChapter = remember(state.chapters, argsEncoded.chapterUrl) { viewModel.adjacentChapter(false) }
+        val nextChapter = remember(state.chapters, argsEncoded.chapterUrl) { viewModel.adjacentChapter(true) }
+        val maxPageIdx = state.pages.lastIndex.coerceAtLeast(0)
+        val displayPage = (sliderDragPage?.let { kotlin.math.round(it).toInt() } ?: state.currentPage).coerceIn(0, maxPageIdx)
+        val currentChapterBadge = remember(argsEncoded.chapterNumber, argsEncoded.chapterName) {
+            argsEncoded.chapterNumber?.let { n ->
+                val formatted = if (n % 1f == 0f) n.toInt().toString() else n.toString()
+                "Ch. $formatted"
+            } ?: argsEncoded.chapterName.ifBlank { "Chapters" }
+        }
+
+        AnimatedVisibility(
+            visible = showBottomHud,
+            enter = fadeIn(tween(220)) + slideInVertically(tween(240)) { it / 2 },
+            exit = fadeOut(tween(180)) + slideOutVertically(tween(200)) { it / 2 },
+            modifier = Modifier.align(Alignment.BottomCenter)
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.86f),
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        width = 0.5.dp,
+                        color = Color.White.copy(alpha = 0.08f),
+                        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.navigationBarsIgnoringVisibility
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)
+                        )
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    // Row 1: Clean full-width page scrubber
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "${displayPage + 1}",
+                            color = ErumiPrimaryText,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.width(28.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        Slider(
+                            value = displayPage.toFloat(),
+                            onValueChange = { sliderDragPage = it },
+                            onValueChangeFinished = {
+                                val target = (sliderDragPage?.let { kotlin.math.round(it).toInt() } ?: state.currentPage)
+                                    .coerceIn(0, maxPageIdx)
+                                sliderDragPage = null
+                                val nextSeq = (seekRequest?.second ?: 0) + 1
+                                seekRequest = target to nextSeq
+                                viewModel.onPageChanged(target)
+                            },
+                            valueRange = 0f..maxPageIdx.toFloat().coerceAtLeast(1f),
+                            enabled = maxPageIdx > 0,
+                            colors = SliderDefaults.colors(
+                                thumbColor = ErumiPrimary,
+                                activeTrackColor = ErumiPrimary,
+                                inactiveTrackColor = ErumiSecondaryText.copy(alpha = 0.3f)
+                            ),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${state.pages.size}",
+                            color = ErumiSecondaryText,
+                            fontSize = 12.sp,
+                            modifier = Modifier.width(28.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                    }
+
+                    // Row 2: Previous / Chapter Selector / Next
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            color = Color.White.copy(alpha = if (prevChapter != null) 0.08f else 0.03f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = prevChapter != null) {
+                                    prevChapter?.let { ch ->
+                                        viewModel.saveNow()
+                                        onOpenChapter(
+                                            argsEncoded.copy(
+                                                chapterUrl = ch.url,
+                                                chapterName = ch.name,
+                                                chapterId = ch.id,
+                                                chapterNumber = ch.number
+                                            )
+                                        )
+                                    }
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.NavigateBefore,
+                                    contentDescription = "Previous chapter",
+                                    tint = if (prevChapter != null) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "Prev",
+                                    color = if (prevChapter != null) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.35f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = ErumiPrimary.copy(alpha = if (state.chapters.isNotEmpty()) 0.18f else 0.08f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1.6f)
+                                .height(42.dp)
+                                .border(
+                                    width = 0.75.dp,
+                                    color = ErumiPrimary.copy(alpha = if (state.chapters.isNotEmpty()) 0.45f else 0.2f),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = state.chapters.isNotEmpty()) {
+                                    showSettings = false
+                                    showChapterPicker = true
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 10.dp)
+                            ) {
+                                Icon(
+                                    Icons.AutoMirrored.Filled.List,
+                                    contentDescription = "Select chapter",
+                                    tint = ErumiPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = currentChapterBadge,
+                                    color = ErumiPrimaryText,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        Surface(
+                            color = Color.White.copy(alpha = if (nextChapter != null) 0.08f else 0.03f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable(enabled = nextChapter != null) {
+                                    nextChapter?.let { ch ->
+                                        viewModel.saveNow()
+                                        onOpenChapter(
+                                            argsEncoded.copy(
+                                                chapterUrl = ch.url,
+                                                chapterName = ch.name,
+                                                chapterId = ch.id,
+                                                chapterNumber = ch.number
+                                            )
+                                        )
+                                    }
+                                }
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center,
+                                modifier = Modifier.padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = "Next",
+                                    color = if (nextChapter != null) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.35f),
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                                Icon(
+                                    Icons.AutoMirrored.Filled.NavigateNext,
+                                    contentDescription = "Next chapter",
+                                    tint = if (nextChapter != null) ErumiPrimaryText else ErumiSecondaryText.copy(alpha = 0.35f),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        if (showChapterPicker) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.6f))
+                    .clickable(onClick = { showChapterPicker = false })
+            )
+            ReaderChapterPickerPanel(
+                chapters = state.chapters,
+                currentChapterId = argsEncoded.chapterId,
+                currentChapterUrl = argsEncoded.chapterUrl,
+                onSelectChapter = { chapter ->
+                    showChapterPicker = false
+                    val isSame = chapter.id == argsEncoded.chapterId ||
+                        chapter.url.trimEnd('/') == argsEncoded.chapterUrl.trimEnd('/')
+                    if (!isSame) {
+                        viewModel.saveNow()
+                        onOpenChapter(
+                            argsEncoded.copy(
+                                chapterUrl = chapter.url,
+                                chapterName = chapter.name,
+                                chapterId = chapter.id,
+                                chapterNumber = chapter.number
+                            )
+                        )
+                    }
+                },
+                onClose = { showChapterPicker = false },
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 20.dp, vertical = 48.dp)
+            )
+        }
+
         if (showSettings) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .clickable(onClick = { showSettings = false })
+            )
             ReaderSettingsPanel(
                 settings = state.settings,
                 autoScrollEnabled = state.autoScrollEnabled,
@@ -674,9 +1020,231 @@ private fun formatChapterButtonLabel(chapter: MangaChapter?, fallback: String): 
 }
 
 @Composable
+private fun ReaderChapterPickerPanel(
+    chapters: List<MangaChapter>,
+    currentChapterId: String,
+    currentChapterUrl: String,
+    onSelectChapter: (MangaChapter) -> Unit,
+    onClose: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var searchQuery by remember { mutableStateOf("") }
+    var newestFirst by remember { mutableStateOf(true) }
+    val normalizedCurrentUrl = remember(currentChapterUrl) { currentChapterUrl.trimEnd('/') }
+
+    val orderedChapters = remember(chapters, searchQuery, newestFirst) {
+        val query = searchQuery.trim()
+        val sorted = if (newestFirst) {
+            chapters.sortedWith(
+                compareByDescending<MangaChapter> { it.number ?: -Float.MAX_VALUE }
+                    .thenByDescending { it.name }
+            )
+        } else {
+            chapters.sortedWith(
+                compareBy<MangaChapter> { it.number ?: Float.MAX_VALUE }
+                    .thenBy { it.name }
+            )
+        }
+        if (query.isBlank()) sorted else sorted.filter { ch ->
+            ch.name.contains(query, ignoreCase = true) ||
+                ch.number?.let { n ->
+                    val numStr = if (n % 1f == 0f) n.toInt().toString() else n.toString()
+                    numStr.contains(query, ignoreCase = true)
+                } == true
+        }
+    }
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(chapters, currentChapterId, normalizedCurrentUrl) {
+        if (searchQuery.isBlank() && orderedChapters.isNotEmpty()) {
+            val currentIdx = orderedChapters.indexOfFirst {
+                it.id == currentChapterId || it.url.trimEnd('/') == normalizedCurrentUrl
+            }
+            if (currentIdx >= 0) {
+                listState.scrollToItem((currentIdx - 2).coerceAtLeast(0))
+            }
+        }
+    }
+
+    Surface(
+        color = ErumiElevatedSurface,
+        shape = RoundedCornerShape(18.dp),
+        tonalElevation = 8.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .border(1.dp, ErumiBorder, RoundedCornerShape(18.dp))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column {
+                    Text(
+                        text = "Select Chapter",
+                        color = ErumiPrimaryText,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp
+                    )
+                    Text(
+                        text = "${chapters.size} ${if (chapters.size == 1) "chapter" else "chapters"} available",
+                        color = ErumiSecondaryText,
+                        fontSize = 12.sp
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { newestFirst = !newestFirst }) {
+                        Icon(
+                            imageVector = Icons.Default.SwapVert,
+                            contentDescription = "Sort order",
+                            tint = ErumiPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = if (newestFirst) "Newest" else "Oldest",
+                            color = ErumiPrimary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Close", tint = ErumiSecondaryText)
+                    }
+                }
+            }
+
+            if (chapters.size > 8) {
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = { Text("Filter chapters...", color = ErumiSecondaryText, fontSize = 13.sp) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Default.Search,
+                            contentDescription = null,
+                            tint = ErumiSecondaryText,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(32.dp)) {
+                                Icon(
+                                    Icons.Default.Close,
+                                    contentDescription = "Clear filter",
+                                    tint = ErumiSecondaryText,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = ErumiPrimary,
+                        unfocusedBorderColor = ErumiBorder,
+                        focusedTextColor = ErumiPrimaryText,
+                        unfocusedTextColor = ErumiPrimaryText,
+                        cursorColor = ErumiPrimary
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            HorizontalDivider(color = ErumiBorder, thickness = 1.dp)
+            Spacer(Modifier.height(6.dp))
+
+            if (orderedChapters.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(120.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("No chapters match \"$searchQuery\"", color = ErumiSecondaryText, fontSize = 13.sp)
+                }
+            } else {
+                LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                ) {
+                    itemsIndexed(
+                        items = orderedChapters,
+                        key = { index, ch -> "${ch.id}_$index" }
+                    ) { _, chapter ->
+                        val isCurrent = chapter.id == currentChapterId ||
+                            chapter.url.trimEnd('/') == normalizedCurrentUrl
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    if (isCurrent) ErumiPrimary.copy(alpha = 0.16f) else Color.Transparent
+                                )
+                                .clickable { onSelectChapter(chapter) }
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = chapter.name,
+                                color = when {
+                                    isCurrent -> ErumiPrimary
+                                    chapter.isRead -> ErumiSecondaryText.copy(alpha = 0.65f)
+                                    else -> ErumiPrimaryText
+                                },
+                                fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
+                                fontSize = 14.sp,
+                                maxLines = 1,
+                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (chapter.isDownloaded) {
+                                Icon(
+                                    imageVector = Icons.Default.DownloadDone,
+                                    contentDescription = "Downloaded",
+                                    tint = ErumiPrimary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            if (isCurrent) {
+                                Text(
+                                    text = "Current",
+                                    color = ErumiPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            } else if (chapter.isRead) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Read",
+                                    tint = ErumiSecondaryText.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun VerticalReader(
     pages: List<MangaPage>,
     initialPage: Int,
+    seekRequest: Pair<Int, Int>?,
     scaleMode: MangaImageScale,
     autoScrollActive: Boolean,
     autoScrollIntervalSec: Int,
@@ -687,6 +1255,12 @@ private fun VerticalReader(
     onOpenAdjacentChapter: (MangaChapter) -> Unit
 ) {
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialPage.coerceAtMost(pages.lastIndex.coerceAtLeast(0)))
+    LaunchedEffect(seekRequest) {
+        val target = seekRequest?.first ?: return@LaunchedEffect
+        if (pages.isNotEmpty()) {
+            listState.scrollToItem(target.coerceIn(0, pages.lastIndex))
+        }
+    }
     LaunchedEffect(listState, pages.size) {
         snapshotFlow {
             listState.firstVisibleItemIndex.coerceIn(0, pages.lastIndex.coerceAtLeast(0))
@@ -729,6 +1303,7 @@ private fun VerticalReader(
             }
         }
     }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize()
@@ -738,7 +1313,19 @@ private fun VerticalReader(
                 url = page.imageUrl,
                 scaleMode = scaleMode,
                 fillWidth = true,
-                onDoubleTap = onToggleControls
+                onTapCenter = onToggleControls,
+                onTapLeft = {
+                    scope.launch {
+                        val step = (listState.layoutInfo.viewportSize.height * 0.75f).coerceAtLeast(300f)
+                        listState.animateScrollBy(-step, tween(260))
+                    }
+                },
+                onTapRight = {
+                    scope.launch {
+                        val step = (listState.layoutInfo.viewportSize.height * 0.75f).coerceAtLeast(300f)
+                        listState.animateScrollBy(step, tween(260))
+                    }
+                }
             )
         }
         item {
@@ -796,6 +1383,7 @@ private fun VerticalReader(
 private fun HorizontalReader(
     pages: List<MangaPage>,
     initialPage: Int,
+    seekRequest: Pair<Int, Int>?,
     rtl: Boolean,
     scaleMode: MangaImageScale,
     autoScrollActive: Boolean,
@@ -808,6 +1396,12 @@ private fun HorizontalReader(
         initialPage = initialPage.coerceAtMost(pages.lastIndex.coerceAtLeast(0)),
         pageCount = { pages.size }
     )
+    LaunchedEffect(seekRequest) {
+        val target = seekRequest?.first ?: return@LaunchedEffect
+        if (pages.isNotEmpty()) {
+            pagerState.scrollToPage(target.coerceIn(0, pages.lastIndex))
+        }
+    }
     LaunchedEffect(pagerState) {
         snapshotFlow { pagerState.currentPage }.collect(onPageChanged)
     }
@@ -839,12 +1433,32 @@ private fun HorizontalReader(
             }
         }
     }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
     HorizontalPager(
         state = pagerState,
         reverseLayout = rtl,
         modifier = Modifier.fillMaxSize()
     ) { page ->
-        ReaderPage(url = pages[page].imageUrl, scaleMode = scaleMode, fillWidth = false, onDoubleTap = onToggleControls)
+        val stepPrev: () -> Unit = {
+            scope.launch {
+                val target = (pagerState.currentPage - 1).coerceAtLeast(0)
+                if (target != pagerState.currentPage) pagerState.animateScrollToPage(target)
+            }
+        }
+        val stepNext: () -> Unit = {
+            scope.launch {
+                val target = (pagerState.currentPage + 1).coerceAtMost(pages.lastIndex.coerceAtLeast(0))
+                if (target != pagerState.currentPage) pagerState.animateScrollToPage(target)
+            }
+        }
+        ReaderPage(
+            url = pages[page].imageUrl,
+            scaleMode = scaleMode,
+            fillWidth = false,
+            onTapCenter = onToggleControls,
+            onTapLeft = if (rtl) stepNext else stepPrev,
+            onTapRight = if (rtl) stepPrev else stepNext
+        )
     }
 }
 
@@ -853,7 +1467,9 @@ private fun ReaderPage(
     url: String,
     scaleMode: MangaImageScale,
     fillWidth: Boolean,
-    onDoubleTap: () -> Unit = {}
+    onTapCenter: () -> Unit = {},
+    onTapLeft: () -> Unit = {},
+    onTapRight: () -> Unit = {}
 ) {
     val contentScale = when (scaleMode) {
         MangaImageScale.FIT_WIDTH -> ContentScale.FillWidth
@@ -861,24 +1477,75 @@ private fun ReaderPage(
         MangaImageScale.ORIGINAL -> ContentScale.None
     }
 
+    var scale by remember(url) { androidx.compose.runtime.mutableFloatStateOf(1f) }
+    var offsetX by remember(url) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    var offsetY by remember(url) { androidx.compose.runtime.mutableFloatStateOf(0f) }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .then(if (fillWidth) Modifier else Modifier.fillMaxSize())
-            .pointerInput(Unit) {
+            .pointerInput(url) {
                 detectTapGestures(
-                    onDoubleTap = { onDoubleTap() }
+                    onTap = { offset ->
+                        if (scale > 1.05f) {
+                            onTapCenter()
+                        } else {
+                            val w = size.width.toFloat().coerceAtLeast(1f)
+                            when {
+                                offset.x < w * 0.25f -> onTapLeft()
+                                offset.x > w * 0.75f -> onTapRight()
+                                else -> onTapCenter()
+                            }
+                        }
+                    }
                 )
+            }
+            .pointerInput(url) {
+                awaitPointerEventScope {
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.size >= 2 || scale > 1.05f) {
+                            val zoomChange = event.calculateZoom()
+                            val panChange = event.calculatePan()
+                            if (zoomChange != 1f || (scale > 1.05f && (panChange.x != 0f || panChange.y != 0f))) {
+                                val nextScale = (scale * zoomChange).coerceIn(1f, 3.5f)
+                                if (nextScale <= 1.02f) {
+                                    scale = 1f
+                                    offsetX = 0f
+                                    offsetY = 0f
+                                } else {
+                                    val maxX = (size.width * (nextScale - 1f)) / 2f
+                                    val maxY = (size.height * (nextScale - 1f)) / 2f
+                                    scale = nextScale
+                                    offsetX = (offsetX + panChange.x).coerceIn(-maxX, maxX)
+                                    offsetY = (offsetY + panChange.y).coerceIn(-maxY, maxY)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+                translationX = offsetX
+                translationY = offsetY
+                clip = true
             },
         contentAlignment = Alignment.Center
     ) {
         val context = LocalContext.current
-        val imageRequest = remember(url) {
+        var retryKey by remember(url) { androidx.compose.runtime.mutableIntStateOf(0) }
+        val imageRequest = remember(url, retryKey) {
             val referer = MangaHttpClient.refererForImageUrl(url)
             ImageRequest.Builder(context)
                 .data(url)
                 .crossfade(true)
-                .setHeader("User-Agent", MangaHttpClient.USER_AGENT)
+                .setParameter("retryKey", retryKey)
+                .setHeader("User-Agent", MangaHttpClient.userAgentForImageUrl(url))
                 .setHeader("Accept", "image/avif,image/webp,image/apng,image/svg+xml,image/*,*/*;q=0.8")
                 .apply {
                     if (referer != null) {
@@ -888,11 +1555,18 @@ private fun ReaderPage(
                 .build()
         }
 
+        val imageModifier = when {
+            fillWidth && scaleMode == MangaImageScale.ORIGINAL -> Modifier
+            fillWidth -> Modifier.fillMaxWidth()
+            scaleMode == MangaImageScale.FIT_HEIGHT -> Modifier.fillMaxSize()
+            else -> Modifier.fillMaxWidth()
+        }
+
         SubcomposeAsyncImage(
             model = imageRequest,
             contentDescription = null,
             contentScale = contentScale,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = imageModifier,
             loading = {
                 Box(
                     modifier = Modifier
@@ -903,11 +1577,32 @@ private fun ReaderPage(
             },
             error = {
                 Column(
-                    modifier = Modifier.fillMaxWidth().height(200.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(220.dp)
+                        .background(Color.Black),
                     verticalArrangement = Arrangement.Center,
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Text("Image failed to load", color = ErumiSecondaryText)
+                    Icon(
+                        imageVector = Icons.Default.BrokenImage,
+                        contentDescription = null,
+                        tint = ErumiSecondaryText,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text("Image failed to load", color = ErumiSecondaryText, fontSize = 13.sp)
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = { retryKey++ }) {
+                        Icon(
+                            imageVector = Icons.Default.Refresh,
+                            contentDescription = null,
+                            tint = ErumiPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text("Retry", color = ErumiPrimary, fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         )
@@ -954,7 +1649,7 @@ private fun ReaderSettingsPanel(
                     checked = autoScrollEnabled,
                     onCheckedChange = onToggleAutoScroll,
                     colors = SwitchDefaults.colors(
-                        checkedThumbColor = ErumiBackground,
+                        checkedThumbColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                         checkedTrackColor = ErumiPrimary,
                         uncheckedTrackColor = ErumiBackground
                     )
@@ -1033,6 +1728,43 @@ private fun ReaderSettingsPanel(
                 color = ErumiBorder
             )
 
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Keep Screen On", color = ErumiPrimaryText, fontSize = 14.sp)
+                Switch(
+                    checked = settings.keepScreenOn,
+                    onCheckedChange = { onChange(settings.copy(keepScreenOn = it)) },
+                    colors = SwitchDefaults.colors(checkedTrackColor = ErumiPrimary)
+                )
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Dimmer", color = ErumiPrimaryText, fontSize = 14.sp)
+                Text("${(settings.dimmerAlpha * 100).roundToInt()}%", color = ErumiSecondaryText, fontSize = 12.sp)
+            }
+            Slider(
+                value = settings.dimmerAlpha.coerceIn(0f, 0.6f),
+                onValueChange = { onChange(settings.copy(dimmerAlpha = it.coerceIn(0f, 0.6f))) },
+                valueRange = 0f..0.6f,
+                colors = SliderDefaults.colors(
+                    thumbColor = ErumiPrimary,
+                    activeTrackColor = ErumiPrimary
+                )
+            )
+
+            HorizontalDivider(
+                modifier = Modifier.padding(vertical = 12.dp),
+                color = ErumiBorder
+            )
+
             TextButton(onClick = {
                 onChange(
                     settings.copy(
@@ -1065,27 +1797,4 @@ private fun ReaderSettingsPanel(
             }
         }
     }
-}
-
-fun decodeReaderArgs(
-    mangaUrl: String,
-    chapterUrl: String,
-    mangaId: String,
-    title: String,
-    cover: String,
-    chapterId: String,
-    chapterName: String,
-    chapterNumber: String
-): ReaderArgs {
-    fun dec(value: String) = URLDecoder.decode(value, "UTF-8")
-    return ReaderArgs(
-        mangaUrl = dec(mangaUrl),
-        chapterUrl = dec(chapterUrl),
-        mangaId = dec(mangaId),
-        title = dec(title),
-        coverUrl = dec(cover).ifBlank { null },
-        chapterId = dec(chapterId),
-        chapterName = dec(chapterName),
-        chapterNumber = chapterNumber.toFloatOrNull()
-    )
 }

@@ -6,6 +6,7 @@ import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import com.erumi.nativeapp.core.common.Constants
 import java.net.URI
+import java.util.Locale
 
 @OptIn(UnstableApi::class)
 class ErumiDataSourceFactory(
@@ -13,7 +14,7 @@ class ErumiDataSourceFactory(
     private val customHeaders: Map<String, String> = emptyMap()
 ) : DataSource.Factory {
 
-    private val client = ApiClient.okHttpClient.newBuilder()
+    private val client = ApiClient.mediaOkHttpClient.newBuilder()
         .addInterceptor { chain ->
             val original = chain.request()
             val url = original.url.toString()
@@ -27,14 +28,22 @@ class ErumiDataSourceFactory(
 
             val reqBuilder = original.newBuilder()
                 .header("User-Agent", Constants.USER_AGENT)
-                .header("Referer", ref)
-                .header("Sec-Fetch-Dest", "empty")
-                .header("Sec-Fetch-Mode", "cors")
-                .header("Sec-Fetch-Site", "cross-site")
                 .header("Accept", "*/*")
 
-            ApiClient.safeOrigin(ref)?.let { origin ->
-                reqBuilder.header("Origin", origin)
+            if (ref.isNotBlank()) {
+                val refOrigin = ApiClient.safeOrigin(ref)
+                val reqOrigin = ApiClient.safeOrigin(url)
+                val fetchSite = if (refOrigin != null && refOrigin.equals(reqOrigin, ignoreCase = true)) {
+                    "same-origin"
+                } else {
+                    "cross-site"
+                }
+                reqBuilder
+                    .header("Referer", ref)
+                    .header("Sec-Fetch-Dest", "empty")
+                    .header("Sec-Fetch-Mode", "cors")
+                    .header("Sec-Fetch-Site", fetchSite)
+                refOrigin?.let { origin -> reqBuilder.header("Origin", origin) }
             }
 
             customHeaders.forEach { (k, v) -> reqBuilder.header(k, v) }
@@ -53,7 +62,7 @@ class ErumiDataSourceFactory(
     companion object {
         fun defaultRefererFor(url: String): String {
             return try {
-                val host = URI(url).host?.lowercase() ?: ""
+                val host = URI(url).host?.lowercase(Locale.US) ?: ""
                 when {
                     "dramahot" in host || "drama1" in host || "zokoanime" in host -> "https://zokoanime.video/"
                     "megaplay.buzz" in host -> "https://megaplay.buzz/"
@@ -65,15 +74,15 @@ class ErumiDataSourceFactory(
                     "streamtape" in host -> "https://streamtape.com/"
                     "mp4upload" in host -> "https://www.mp4upload.com/"
                     "vivibebe.site" in host || "ibyteimg.com" in host -> "https://vivibebe.site/"
-                    "anidb.app" in host -> "https://anidb.app/"
-                    "anineko" in host -> "https://anineko.to/"
+                    "anidb.app" in host -> "${Constants.ANIDB_BASE_URL}/"
+                    "anineko" in host -> "${Constants.ANINEKO_BASE_URL}/"
                     "allmanga" in host || "mkissa" in host -> Constants.ALLANIME_REFERER
                     "hianime" in host -> "${Constants.HIANIME_BASE_URL}/"
                     "krussdomi" in host -> "https://krussdomi.com/"
-                    else -> "https://megacloud.tv/"
+                    else -> ""
                 }
             } catch (_: Exception) {
-                "https://megacloud.tv/"
+                ""
             }
         }
     }

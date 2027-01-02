@@ -96,7 +96,7 @@ fun MangaCoverImage(
             ImageRequest.Builder(context)
                 .data(url)
                 .crossfade(true)
-                .setHeader("User-Agent", com.erumi.nativeapp.manga.data.sources.MangaHttpClient.USER_AGENT)
+                .setHeader("User-Agent", com.erumi.nativeapp.manga.data.sources.MangaHttpClient.userAgentForImageUrl(url))
                 .apply {
                     if (referer != null) {
                         setHeader("Referer", referer)
@@ -289,7 +289,7 @@ fun MangaHeroCarousel(
                             .diskCachePolicy(CachePolicy.ENABLED)
                             .apply {
                                 if (referer != null) {
-                                    setHeader("User-Agent", com.erumi.nativeapp.manga.data.sources.MangaHttpClient.USER_AGENT)
+                                    setHeader("User-Agent", com.erumi.nativeapp.manga.data.sources.MangaHttpClient.userAgentForImageUrl(resolvedImage))
                                     setHeader("Referer", referer)
                                 }
                             }

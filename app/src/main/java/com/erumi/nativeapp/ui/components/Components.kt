@@ -267,7 +267,7 @@ fun HeroCarousel(
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 0.8.sp
                                 ),
-                                color = ErumiBackground
+                                color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         }
                         if (anime.releaseYear != null) {
@@ -310,14 +310,14 @@ fun HeroCarousel(
                             Icon(
                                 imageVector = Icons.Rounded.PlayArrow,
                                 contentDescription = "Watch Now",
-                                tint = ErumiBackground,
+                                tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Watch Now",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ErumiBackground
+                                color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         }
 
@@ -475,7 +475,7 @@ fun SpotlightHeroBanner(
                     Text(
                         text = "FEATURED",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = ErumiBackground
+                        color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                     )
                 }
                 if (anime.releaseYear != null) {
@@ -487,7 +487,7 @@ fun SpotlightHeroBanner(
                 }
                 if (anime.score != null) {
                     Text(
-                        text = "\u2605 ${String.format("%.1f", anime.score)}",
+                        text = "\u2605 ${String.format(java.util.Locale.US, "%.1f", anime.score)}",
                         style = MaterialTheme.typography.labelSmall.copy(color = WarningAmber, fontWeight = FontWeight.Bold)
                     )
                 }
@@ -515,14 +515,14 @@ fun SpotlightHeroBanner(
                     Icon(
                         imageVector = Icons.Rounded.PlayArrow,
                         contentDescription = "Watch Now",
-                        tint = ErumiBackground,
+                        tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
                         text = "Watch Now",
                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                        color = ErumiBackground
+                        color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                     )
                 }
 
@@ -638,7 +638,7 @@ fun ErumiImagePlaceholder(
 ) {
     val shimmerColors = listOf(
         Color.Transparent,
-        Color.White.copy(alpha = 0.15f),
+        ErumiPrimaryText.copy(alpha = 0.08f),
         Color.Transparent
     )
     val transition = rememberInfiniteTransition(label = "shimmer")
@@ -659,8 +659,8 @@ fun ErumiImagePlaceholder(
             .background(
                 Brush.verticalGradient(
                     colors = listOf(
-                        TealDark.copy(alpha = 0.8f),
-                        ErumiPrimary.copy(alpha = 0.6f)
+                        ErumiCardBg,
+                        ErumiElevatedSurface
                     )
                 )
             )
@@ -699,7 +699,7 @@ fun ErumiImagePlaceholder(
                         fontWeight = FontWeight.ExtraBold,
                         letterSpacing = 1.sp
                     ),
-                    color = ErumiBackground.copy(alpha = 0.9f)
+                    color = ErumiPrimaryText.copy(alpha = 0.88f)
                 )
             }
         } else if (isCompactHeight) {
@@ -730,7 +730,7 @@ fun ErumiImagePlaceholder(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 1.sp
                         ),
-                        color = ErumiBackground.copy(alpha = 0.9f)
+                        color = ErumiPrimaryText.copy(alpha = 0.88f)
                     )
                 }
             }
@@ -762,7 +762,7 @@ fun ErumiImagePlaceholder(
                             fontWeight = FontWeight.ExtraBold,
                             letterSpacing = 3.sp
                         ),
-                        color = ErumiBackground.copy(alpha = 0.9f)
+                        color = ErumiPrimaryText.copy(alpha = 0.88f)
                     )
                     if (title.isNotBlank() && title != "Erumi") {
                         Spacer(modifier = Modifier.height(8.dp))
@@ -771,7 +771,7 @@ fun ErumiImagePlaceholder(
                             style = MaterialTheme.typography.titleMedium.copy(
                                 fontWeight = FontWeight.Medium
                             ),
-                            color = ErumiBackground.copy(alpha = 0.7f),
+                            color = ErumiSecondaryText,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )

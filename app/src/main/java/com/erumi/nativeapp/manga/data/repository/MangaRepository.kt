@@ -1,6 +1,7 @@
 package com.erumi.nativeapp.manga.data.repository
 
 import android.content.Context
+import androidx.room.withTransaction
 import com.erumi.nativeapp.core.utils.FuzzyMatcher
 import com.erumi.nativeapp.manga.data.local.MangaChapterEntity
 import com.erumi.nativeapp.manga.data.local.MangaDatabase
@@ -41,11 +42,16 @@ class MangaRepository(
     private val pendingReadUrlsProvider: (suspend (String) -> Set<String>)? = null
 ) {
     private val db = MangaDatabase.getInstance(context)
-    private val prefetchedChaptersCache = java.util.concurrent.ConcurrentHashMap<String, Pair<Long, List<MangaChapter>>>()
+    private val prefetchedChaptersCache = object : LinkedHashMap<String, Pair<Long, List<MangaChapter>>>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<Long, List<MangaChapter>>>?): Boolean {
+            return size > MAX_PREFETCHED_CACHE_ENTRIES
+        }
+    }.let { java.util.Collections.synchronizedMap(it) }
 
     private companion object {
         const val SOURCE_TIMEOUT_MS = 6_000L
         const val PREFETCHED_CHAPTERS_TTL_MS = 2 * 60 * 1000L
+        const val MAX_PREFETCHED_CACHE_ENTRIES = 24
     }
 
     suspend fun activeSourceId(): String = preferences.activeSourceId.first()
@@ -321,28 +327,30 @@ class MangaRepository(
                     chapters = mapped,
                     preferredSourceId = targetSource.info.id
                 ).sortedWith(
-                    compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: Float.MIN_VALUE }
+                    compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: -Float.MAX_VALUE }
                         .thenByDescending { it.name }
                 )
 
-                val dominantSourceId = chapters.firstOrNull()?.sourceId
-                // Only prune stale chapters from other sources when we stayed on the manga's primary source,
-                // so a temporary auto-mode fallback never wipes read history from the primary source.
-                if (!dominantSourceId.isNullOrBlank() && dominantSourceId == targetSource.info.id) {
-                    db.chapterDao().deleteOtherSourceChapters(mangaId, dominantSourceId)
+                db.withTransaction {
+                    val dominantSourceId = chapters.firstOrNull()?.sourceId
+                    // Only prune stale chapters from other sources when we stayed on the manga's primary source,
+                    // so a temporary auto-mode fallback never wipes read history from the primary source.
+                    if (!dominantSourceId.isNullOrBlank() && dominantSourceId == targetSource.info.id) {
+                        db.chapterDao().deleteOtherSourceChapters(mangaId, dominantSourceId)
+                    }
+                    db.chapterDao().upsertAll(chapters.map {
+                        MangaChapterEntity(
+                            id = it.id,
+                            mangaId = mangaId,
+                            sourceId = it.sourceId,
+                            url = it.url,
+                            name = it.name,
+                            number = it.number,
+                            uploadedAt = it.uploadedAt,
+                            isRead = it.isRead
+                        )
+                    })
                 }
-                db.chapterDao().upsertAll(chapters.map {
-                    MangaChapterEntity(
-                        id = it.id,
-                        mangaId = mangaId,
-                        sourceId = it.sourceId,
-                        url = it.url,
-                        name = it.name,
-                        number = it.number,
-                        uploadedAt = it.uploadedAt,
-                        isRead = it.isRead
-                    )
-                })
                 MangaResult.Success(chapters)
             }
             is MangaResult.Error -> {
@@ -365,7 +373,7 @@ class MangaRepository(
                         chapters = mapped,
                         preferredSourceId = targetSource.info.id
                     ).sortedWith(
-                        compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: Float.MIN_VALUE }
+                        compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: -Float.MAX_VALUE }
                             .thenByDescending { it.name }
                     )
                     MangaResult.Success(deduped)
@@ -409,7 +417,7 @@ class MangaRepository(
         }
         return deduplicateMangaChapters(mapped)
             .sortedWith(
-                compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: Float.MIN_VALUE }
+                compareByDescending<MangaChapter> { it.number ?: parseChapterNumberFromName(it.name) ?: -Float.MAX_VALUE }
                     .thenByDescending { it.uploadedAt ?: 0L }
             )
     }
@@ -419,16 +427,14 @@ class MangaRepository(
 
     suspend fun getPages(chapterUrl: String, chapterId: String? = null): MangaResult<List<MangaPage>> {
         // Check if chapter is downloaded (chapterId first, then exact or trailing-slash agnostic URL)
-        val download = (!chapterId.isNullOrBlank()).let { hasId ->
-            if (hasId) db.downloadDao().getByChapter(chapterId!!) else null
-        }
+        val download = (if (!chapterId.isNullOrBlank()) db.downloadDao().getByChapter(chapterId) else null)
             ?: db.downloadDao().getByChapterUrl(chapterUrl)
             ?: db.downloadDao().getByChapterUrl(chapterUrl.trimEnd('/'))
             ?: db.downloadDao().getByChapterUrl("${chapterUrl.trimEnd('/')}/")
         if (download != null && download.status == "COMPLETED" && download.localDir != null) {
             val dir = java.io.File(download.localDir)
             if (dir.exists()) {
-                val localFiles = dir.listFiles { f -> f.isFile && !f.name.endsWith(".tmp") }
+                val localFiles = dir.listFiles { f -> f.isFile && f.length() > 0L && !f.name.endsWith(".tmp") }
                 if (!localFiles.isNullOrEmpty()) {
                     return MangaResult.Success(
                         localFiles.sortedBy { it.nameWithoutExtension.toIntOrNull() ?: 0 }
@@ -696,38 +702,44 @@ class MangaRepository(
     }
 
     suspend fun saveProgress(progress: MangaReadingProgress) {
-        db.progressDao().upsert(
-            MangaReadingProgressEntity(
-                mangaId = progress.mangaId,
-                sourceId = progress.sourceId,
-                mangaTitle = progress.mangaTitle,
-                coverUrl = progress.coverUrl,
-                chapterId = progress.chapterId,
-                chapterUrl = progress.chapterUrl,
-                chapterName = progress.chapterName,
-                chapterNumber = progress.chapterNumber,
-                pageIndex = progress.pageIndex,
-                pageCount = progress.pageCount,
-                percentage = progress.percentage,
-                updatedAt = progress.updatedAt
+        db.withTransaction {
+            db.progressDao().upsert(
+                MangaReadingProgressEntity(
+                    mangaId = progress.mangaId,
+                    sourceId = progress.sourceId,
+                    mangaTitle = progress.mangaTitle,
+                    coverUrl = progress.coverUrl,
+                    chapterId = progress.chapterId,
+                    chapterUrl = progress.chapterUrl,
+                    chapterName = progress.chapterName,
+                    chapterNumber = progress.chapterNumber,
+                    pageIndex = progress.pageIndex,
+                    pageCount = progress.pageCount,
+                    percentage = progress.percentage,
+                    updatedAt = progress.updatedAt
+                )
             )
-        )
-        db.chapterDao().markRead(progress.chapterId)
-        if (progress.chapterUrl.isNotBlank()) {
-            db.chapterDao().markReadByUrl(progress.chapterUrl.trim().substringBefore('#'))
+            val isChapterCompleted = progress.percentage >= 80f ||
+                (progress.pageCount > 0 && progress.pageIndex >= progress.pageCount - 1)
+            if (isChapterCompleted) {
+                db.chapterDao().markRead(progress.chapterId)
+                if (progress.chapterUrl.isNotBlank()) {
+                    db.chapterDao().markReadByUrl(progress.chapterUrl.trim().substringBefore('#'))
+                }
+            }
+            db.historyDao().upsert(
+                MangaHistoryEntity(
+                    mangaId = progress.mangaId,
+                    sourceId = progress.sourceId,
+                    title = progress.mangaTitle,
+                    coverUrl = progress.coverUrl,
+                    chapterId = progress.chapterId,
+                    chapterName = progress.chapterName,
+                    pageIndex = progress.pageIndex,
+                    openedAt = progress.updatedAt
+                )
+            )
         }
-        db.historyDao().upsert(
-            MangaHistoryEntity(
-                mangaId = progress.mangaId,
-                sourceId = progress.sourceId,
-                title = progress.mangaTitle,
-                coverUrl = progress.coverUrl,
-                chapterId = progress.chapterId,
-                chapterName = progress.chapterName,
-                pageIndex = progress.pageIndex,
-                openedAt = progress.updatedAt
-            )
-        )
     }
 
     suspend fun recordHistoryOpen(
@@ -754,13 +766,17 @@ class MangaRepository(
     }
 
     suspend fun deleteHistory(mangaId: String) {
-        db.historyDao().delete(mangaId)
-        db.progressDao().delete(mangaId)
+        db.withTransaction {
+            db.historyDao().delete(mangaId)
+            db.progressDao().delete(mangaId)
+        }
     }
 
     suspend fun clearHistory() {
-        db.historyDao().clear()
-        db.progressDao().clear()
+        db.withTransaction {
+            db.historyDao().clear()
+            db.progressDao().clear()
+        }
     }
 
     private suspend fun MangaResult<MangaPagedResult>.alsoCacheList(): MangaResult<MangaPagedResult> {
@@ -891,7 +907,7 @@ internal fun chapterCanonicalKey(name: String, number: Float?, fallbackId: Strin
     if (resolvedNum != null) {
         return "num:$resolvedNum"
     }
-    val normName = name.trim().lowercase().replace(Regex("""\s+"""), " ")
+    val normName = name.trim().lowercase(java.util.Locale.US).replace(Regex("""\s+"""), " ")
     return if (normName.isNotBlank()) "name:$normName" else "id:$fallbackId"
 }
 

@@ -16,11 +16,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.Check
@@ -45,7 +43,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -72,10 +69,6 @@ import com.erumi.nativeapp.manga.domain.models.MangaReaderSettings
 import com.erumi.nativeapp.manga.domain.models.MangaReadingDirection
 import com.erumi.nativeapp.manga.domain.models.MangaReadingMode
 import com.erumi.nativeapp.manga.domain.models.MangaSourceInfo
-import com.erumi.nativeapp.shared.ui.tour.ErumiTourStep
-import com.erumi.nativeapp.shared.ui.tour.LocalErumiTourState
-import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
-import com.erumi.nativeapp.shared.ui.tour.tourHighlight
 import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
@@ -111,7 +104,6 @@ class MangaSettingsViewModel(application: Application) : AndroidViewModel(applic
 @Composable
 fun MangaSettingsScreen(
     onSwitchExperience: () -> Unit,
-    onReplayTour: (() -> Unit)? = null,
     viewModel: MangaSettingsViewModel = viewModel()
 ) {
     val reader by viewModel.readerSettings.collectAsState()
@@ -123,20 +115,6 @@ fun MangaSettingsScreen(
     var showImageScaleDialog by remember { mutableStateOf(false) }
     var showSourceDialog by remember { mutableStateOf(false) }
     var showClearHistoryConfirm by remember { mutableStateOf(false) }
-    var showTutorial by remember { mutableStateOf(false) }
-
-    val listState = rememberLazyListState()
-    val tourState = LocalErumiTourState.current
-
-    LaunchedEffect(tourState?.currentStep) {
-        when (tourState?.currentStep) {
-            ErumiTourStep.MANGA_SETTINGS_READER -> listState.animateScrollToItem(0)
-            ErumiTourStep.MANGA_SETTINGS_DOWNLOADS -> listState.animateScrollToItem(2)
-            ErumiTourStep.MANGA_SETTINGS_STORAGE -> listState.animateScrollToItem(3)
-            ErumiTourStep.MANGA_SETTINGS_EXPERIENCE -> listState.animateScrollToItem(4)
-            else -> Unit
-        }
-    }
 
     val activeSourceLabel = remember(activeSourceId, viewModel.sources) {
         if (activeSourceId == MangaSourceManager.AUTO_SOURCE_ID) {
@@ -158,20 +136,16 @@ fun MangaSettingsScreen(
         }
     ) { padding ->
         LazyColumn(
-            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
-            contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp)
+            contentPadding = PaddingValues(top = 8.dp, bottom = 104.dp)
         ) {
             // READER SETTINGS
             item {
-                SettingsSection(
-                    title = "READER",
-                    modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_READER)
-                ) {
+                SettingsSection(title = "READER") {
                     SettingsItem(
                         icon = Icons.AutoMirrored.Filled.MenuBook,
                         title = "Reading Mode",
@@ -213,10 +187,7 @@ fun MangaSettingsScreen(
 
             // SOURCES
             item {
-                SettingsSection(
-                    title = "CATALOG SOURCES",
-                    modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_SOURCE)
-                ) {
+                SettingsSection(title = "CATALOG SOURCES") {
                     SettingsItem(
                         icon = Icons.Default.Public,
                         title = "Active Source",
@@ -228,10 +199,7 @@ fun MangaSettingsScreen(
 
             // DOWNLOADS
             item {
-                SettingsSection(
-                    title = "DOWNLOADS",
-                    modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_DOWNLOADS)
-                ) {
+                SettingsSection(title = "DOWNLOADS") {
                     SettingsSwitchItem(
                         icon = Icons.Default.Wifi,
                         title = "Download Over Wi-Fi Only",
@@ -244,10 +212,7 @@ fun MangaSettingsScreen(
 
             // STORAGE
             item {
-                SettingsSection(
-                    title = "STORAGE",
-                    modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_STORAGE)
-                ) {
+                SettingsSection(title = "STORAGE") {
                     SettingsItem(
                         icon = Icons.Default.CleaningServices,
                         title = "Clear Reading History",
@@ -259,10 +224,7 @@ fun MangaSettingsScreen(
 
             // EXPERIENCE (Switch button in Settings)
             item {
-                SettingsSection(
-                    title = "EXPERIENCE",
-                    modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_EXPERIENCE)
-                ) {
+                SettingsSection(title = "EXPERIENCE") {
                     SettingsItem(
                         icon = Icons.Default.Movie,
                         title = "Switch to Anime",
@@ -290,31 +252,6 @@ fun MangaSettingsScreen(
                     )
                 }
             }
-
-            // HELP & TUTORIAL
-            item {
-                SettingsSection(title = "HELP & TUTORIAL") {
-                    SettingsItem(
-                        icon = Icons.AutoMirrored.Filled.HelpOutline,
-                        title = "Manga Tour & Walkthrough",
-                        subtitle = "Replay the feature guide for Manga, catalog sources & gestures",
-                        onClick = {
-                            if (onReplayTour != null) {
-                                onReplayTour()
-                            } else {
-                                showTutorial = true
-                            }
-                        }
-                    )
-                }
-            }
-        }
-
-        if (showTutorial) {
-            com.erumi.nativeapp.shared.ui.components.ExperienceTutorialDialog(
-                experience = com.erumi.nativeapp.manga.data.local.ErumiExperience.MANGA,
-                onDismiss = { showTutorial = false }
-            )
         }
 
         if (showSourceDialog) {
@@ -594,7 +531,7 @@ fun SettingsSwitchItem(
             checked = checked,
             onCheckedChange = null,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = ErumiBackground,
+                checkedThumbColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                 checkedTrackColor = ErumiPrimary,
                 uncheckedThumbColor = ErumiSecondaryText,
                 uncheckedTrackColor = ErumiBorder

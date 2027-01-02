@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -34,6 +35,7 @@ import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -110,6 +112,7 @@ fun HistoryScreen(
     onBackClick: () -> Unit,
     onResumeWatch: (WatchProgress) -> Unit,
     onOpenManga: (MangaHistoryEntry) -> Unit = {},
+    onOpenStats: (() -> Unit)? = null,
     viewModel: HistoryViewModel = viewModel(),
     mangaViewModel: MangaHistoryViewModel = viewModel()
 ) {
@@ -191,8 +194,17 @@ fun HistoryScreen(
                 }
             }
 
-            if (totalCount > 0) {
-                Row {
+            Row {
+                if (onOpenStats != null) {
+                    IconButton(onClick = onOpenStats) {
+                        Icon(
+                            imageVector = Icons.Rounded.BarChart,
+                            contentDescription = "Statistics",
+                            tint = ErumiPrimary
+                        )
+                    }
+                }
+                if (totalCount > 0) {
                     IconButton(
                         onClick = {
                             isSearchActive = !isSearchActive
@@ -341,8 +353,10 @@ fun HistoryScreen(
             }
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(16.dp),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding(),
+                contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 28.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(items = combinedItems, key = { it.uniqueKey }) { item ->
@@ -371,11 +385,16 @@ fun HistoryScreen(
             textContentColor = ErumiSecondaryText,
             title = { Text("Clear History", style = MaterialTheme.typography.titleMedium) },
             text = {
+                val baseMsg = when (filterMode) {
+                    HistoryMediaFilter.ALL -> "Clear both watch history and reading history across all titles?"
+                    HistoryMediaFilter.ANIME -> "Clear all anime watch history?"
+                    HistoryMediaFilter.MANHUA -> "Clear all manhua reading history?"
+                }
                 Text(
-                    when (filterMode) {
-                        HistoryMediaFilter.ALL -> "Clear both watch history and reading history across all titles?"
-                        HistoryMediaFilter.ANIME -> "Clear all anime watch history?"
-                        HistoryMediaFilter.MANHUA -> "Clear all manhua reading history?"
+                    if (searchQuery.isNotBlank()) {
+                        "$baseMsg\n\nNote: This clears all entries for this tab, not just your current search filter."
+                    } else {
+                        baseMsg
                     }
                 )
             },
@@ -653,6 +672,10 @@ private fun MangaHistoryRow(
     }
 }
 
+private val shortDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("MMM d", Locale.US)
+}
+
 private fun formatRelativeDate(timestampMs: Long): String {
     if (timestampMs <= 0L) return ""
     val diffMs = System.currentTimeMillis() - timestampMs
@@ -665,6 +688,6 @@ private fun formatRelativeDate(timestampMs: Long): String {
         hours < 24 -> "${hours}h ago"
         days == 1L -> "Yesterday"
         days < 7 -> "${days}d ago"
-        else -> SimpleDateFormat("MMM d", Locale.US).format(Date(timestampMs))
+        else -> shortDateFormatter.get()?.format(Date(timestampMs)).orEmpty()
     }
 }

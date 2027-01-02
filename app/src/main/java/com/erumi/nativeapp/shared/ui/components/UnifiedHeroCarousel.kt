@@ -64,6 +64,8 @@ import com.erumi.nativeapp.ui.theme.BgCard
 import com.erumi.nativeapp.ui.theme.BorderSubtle
 import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiHairline
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
+import com.erumi.nativeapp.ui.theme.ErumiOnSecondary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiSecondary
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
@@ -191,7 +193,7 @@ fun UnifiedHeroCarousel(
                     .diskCachePolicy(CachePolicy.ENABLED)
                     .apply {
                         if (referer != null) {
-                            setHeader("User-Agent", MangaHttpClient.USER_AGENT)
+                            setHeader("User-Agent", MangaHttpClient.userAgentForImageUrl(imageUrl))
                             setHeader("Referer", referer)
                         }
                     }
@@ -270,13 +272,21 @@ fun UnifiedHeroCarousel(
                                 .background(if (isAnime) ErumiPrimary else ErumiSecondary)
                                 .padding(horizontal = 8.dp, vertical = 2.dp)
                         ) {
+                            val badgeLabel = when (item) {
+                                is HeroMediaItem.AnimeHero -> "NEW ANIME"
+                                is HeroMediaItem.MangaHero -> when (item.manga.contentType.name) {
+                                    "MANGA" -> "NEW MANGA"
+                                    "MANHWA" -> "NEW MANHWA"
+                                    else -> "NEW MANHUA"
+                                }
+                            }
                             Text(
-                                text = if (isAnime) "NEW ANIME" else "NEW MANHUA",
+                                text = badgeLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(
                                     fontWeight = FontWeight.ExtraBold,
                                     letterSpacing = 0.8.sp
                                 ),
-                                color = ErumiBackground
+                                color = if (isAnime) ErumiOnPrimary else ErumiOnSecondary
                             )
                         }
 
@@ -342,14 +352,14 @@ fun UnifiedHeroCarousel(
                             Icon(
                                 imageVector = if (item is HeroMediaItem.AnimeHero) Icons.Rounded.PlayArrow else Icons.AutoMirrored.Rounded.MenuBook,
                                 contentDescription = null,
-                                tint = ErumiBackground,
+                                tint = ErumiOnPrimary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (item is HeroMediaItem.AnimeHero) "Watch Now" else "Read Now",
                                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = ErumiBackground
+                                color = ErumiOnPrimary
                             )
                         }
 

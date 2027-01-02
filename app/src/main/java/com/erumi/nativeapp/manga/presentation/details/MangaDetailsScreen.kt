@@ -380,6 +380,7 @@ fun MangaDetailsScreen(
                     .let { if (state.newestFirst) it else it.asReversed() }
             }
             val context = LocalContext.current
+            val chapterDateFormatter = remember { java.text.DateFormat.getDateInstance() }
             val listState = rememberLazyListState()
             val showStickyTopBar by remember {
                 derivedStateOf {
@@ -420,7 +421,7 @@ fun MangaDetailsScreen(
                                         .data(coverUrl)
                                         .apply {
                                             if (referer != null) {
-                                                setHeader("User-Agent", MangaHttpClient.USER_AGENT)
+                                                setHeader("User-Agent", MangaHttpClient.userAgentForImageUrl(coverUrl))
                                                 setHeader("Referer", referer)
                                             }
                                         }
@@ -461,7 +462,7 @@ fun MangaDetailsScreen(
                                     .clip(CircleShape)
                                     .background(Color.Black.copy(alpha = 0.55f))
                             ) {
-                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = ErumiPrimaryText)
+                                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
                             }
                             Spacer(Modifier.weight(1f))
                             IconButton(
@@ -473,7 +474,7 @@ fun MangaDetailsScreen(
                                 Icon(
                                     imageVector = if (state.inLibrary) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
                                     contentDescription = "Library Status",
-                                    tint = if (state.inLibrary) ErumiPrimary else ErumiPrimaryText
+                                    tint = if (state.inLibrary) ErumiPrimary else Color.White
                                 )
                             }
                         }
@@ -616,8 +617,27 @@ fun MangaDetailsScreen(
                     ) {
                         val progress = state.progress
                         val startChapter = progress?.let { p ->
-                            state.chapters.firstOrNull { it.id == p.chapterId }
-                        } ?: state.chapters.lastOrNull()
+                            state.chapters.firstOrNull {
+                                it.id == p.chapterId || (p.chapterUrl.isNotBlank() && it.url.trimEnd('/') == p.chapterUrl.trimEnd('/'))
+                            }
+                        } ?: state.chapters.minByOrNull { it.number ?: Float.MAX_VALUE }
+                            ?: state.chapters.lastOrNull()
+                        val ctaLabel = when {
+                            progress != null && startChapter != null -> {
+                                val chNum = startChapter.number?.let { n ->
+                                    if (n % 1f == 0f) n.toInt().toString() else n.toString()
+                                }
+                                if (chNum != null) "Resume Ch. $chNum" else "Resume"
+                            }
+                            progress != null -> "Resume"
+                            startChapter != null -> {
+                                val chNum = startChapter.number?.let { n ->
+                                    if (n % 1f == 0f) n.toInt().toString() else n.toString()
+                                }
+                                if (chNum != null) "Start Ch. $chNum" else "Start Reading"
+                            }
+                            else -> "Start Reading"
+                        }
                         Button(
                             onClick = {
                                 val chapter = startChapter ?: return@Button
@@ -637,13 +657,14 @@ fun MangaDetailsScreen(
                             enabled = startChapter != null,
                             modifier = Modifier.weight(1f)
                         ) {
-                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = ErumiBackground)
+                            Icon(Icons.Default.PlayArrow, contentDescription = null, tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary)
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = if (progress != null) "Resume" else "Start Reading",
-                                color = ErumiBackground,
+                                text = ctaLabel,
+                                color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
                                 fontWeight = FontWeight.Bold,
-                                maxLines = 1
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         OutlinedButton(
@@ -756,7 +777,8 @@ fun MangaDetailsScreen(
                     }
                 }
 
-                items(filtered, key = { it.id }) { chapter ->
+                val uniqueFiltered = filtered.distinctBy { it.id }
+                items(uniqueFiltered, key = { it.id }) { chapter ->
                     val downloadItem = state.findDownloadItem(chapter)
                     val dlStatus = downloadItem?.status
                     val isDownloading = dlStatus == DownloadStatus.DOWNLOADING || dlStatus == DownloadStatus.QUEUED
@@ -764,102 +786,104 @@ fun MangaDetailsScreen(
                     val isFailed = dlStatus == DownloadStatus.FAILED
                     val isSelected = chapter.id in selectedChapterIds
 
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .let {
-                                if (isSelected) it.background(ErumiPrimary.copy(alpha = 0.12f)) else it
-                            }
-                            .combinedClickable(
-                                onClick = {
-                                    if (isSelectionMode) {
-                                        selectedChapterIds = if (isSelected) {
-                                            selectedChapterIds - chapter.id
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .let {
+                                    if (isSelected) it.background(ErumiPrimary.copy(alpha = 0.12f)) else it
+                                }
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            selectedChapterIds = if (isSelected) {
+                                                selectedChapterIds - chapter.id
+                                            } else {
+                                                selectedChapterIds + chapter.id
+                                            }
                                         } else {
-                                            selectedChapterIds + chapter.id
+                                            onReadChapter(
+                                                details.manga.url,
+                                                chapter.url,
+                                                details.manga.id,
+                                                details.manga.title,
+                                                details.manga.coverUrl,
+                                                chapter.id,
+                                                chapter.name,
+                                                chapter.number
+                                            )
                                         }
-                                    } else {
-                                        onReadChapter(
-                                            details.manga.url,
-                                            chapter.url,
-                                            details.manga.id,
-                                            details.manga.title,
-                                            details.manga.coverUrl,
-                                            chapter.id,
-                                            chapter.name,
-                                            chapter.number
-                                        )
+                                    },
+                                    onLongClick = {
+                                        isSelectionMode = true
+                                        selectedChapterIds = selectedChapterIds + chapter.id
                                     }
-                                },
-                                onLongClick = {
-                                    isSelectionMode = true
-                                    selectedChapterIds = selectedChapterIds + chapter.id
+                                )
+                                .padding(horizontal = 16.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (isSelectionMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(22.dp)
+                                        .clip(CircleShape)
+                                        .background(if (isSelected) ErumiPrimary else Color.Transparent)
+                                        .border(1.5.dp, if (isSelected) ErumiPrimary else ErumiMuted, CircleShape),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isSelected) {
+                                        Icon(Icons.Default.Check, contentDescription = null, tint = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, modifier = Modifier.size(14.dp))
+                                    }
                                 }
-                            )
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (isSelectionMode) {
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(if (isSelected) ErumiPrimary else Color.Transparent)
-                                    .border(1.5.dp, if (isSelected) ErumiPrimary else ErumiMuted, CircleShape),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                if (isSelected) {
-                                    Icon(Icons.Default.Check, contentDescription = null, tint = ErumiBackground, modifier = Modifier.size(14.dp))
-                                }
+                                Spacer(modifier = Modifier.width(12.dp))
                             }
-                            Spacer(modifier = Modifier.width(12.dp))
-                        }
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = chapter.name,
-                                color = if (chapter.isRead) ErumiMuted else ErumiPrimaryText,
-                                fontWeight = if (chapter.isRead) FontWeight.Normal else FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            chapter.uploadedAt?.let {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = java.text.DateFormat.getDateInstance().format(java.util.Date(it)),
-                                    color = ErumiMuted,
-                                    fontSize = 11.sp
+                                    text = chapter.name,
+                                    color = if (chapter.isRead) ErumiMuted else ErumiPrimaryText,
+                                    fontWeight = if (chapter.isRead) FontWeight.Normal else FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
+                                chapter.uploadedAt?.let {
+                                    Text(
+                                        text = chapterDateFormatter.format(java.util.Date(it)),
+                                        color = ErumiMuted,
+                                        fontSize = 11.sp
+                                    )
+                                }
+                                if (isDownloading && downloadItem != null) {
+                                    DownloadStatusBadge(
+                                        status = dlStatus,
+                                        progress = downloadItem.progress
+                                    )
+                                } else if (isCompleted) {
+                                    DownloadStatusBadge(status = DownloadStatus.COMPLETED)
+                                } else if (isFailed) {
+                                    DownloadStatusBadge(status = DownloadStatus.FAILED)
+                                }
                             }
-                            if (isDownloading && downloadItem != null) {
-                                DownloadStatusBadge(
-                                    status = dlStatus,
-                                    progress = downloadItem.progress
-                                )
-                            } else if (isCompleted) {
-                                DownloadStatusBadge(status = DownloadStatus.COMPLETED)
-                            } else if (isFailed) {
-                                DownloadStatusBadge(status = DownloadStatus.FAILED)
-                            }
-                        }
 
-                        when {
-                            isDownloading -> {
-                                IconButton(onClick = { viewModel.cancelDownload(chapter.id) }) {
-                                    Icon(Icons.Default.Close, contentDescription = "Cancel Download", tint = ErumiSecondaryText)
+                            when {
+                                isDownloading -> {
+                                    IconButton(onClick = { viewModel.cancelDownload(chapter.id) }) {
+                                        Icon(Icons.Default.Close, contentDescription = "Cancel Download", tint = ErumiSecondaryText)
+                                    }
                                 }
-                            }
-                            isFailed -> {
-                                IconButton(onClick = { viewModel.downloadChapter(chapter) }) {
-                                    Icon(Icons.Default.Refresh, contentDescription = "Retry Download", tint = ErumiError)
+                                isFailed -> {
+                                    IconButton(onClick = { viewModel.downloadChapter(chapter) }) {
+                                        Icon(Icons.Default.Refresh, contentDescription = "Retry Download", tint = ErumiError)
+                                    }
                                 }
-                            }
-                            !isCompleted -> {
-                                IconButton(onClick = { viewModel.downloadChapter(chapter) }) {
-                                    Icon(Icons.Default.Download, contentDescription = "Download", tint = ErumiSecondaryText)
+                                !isCompleted -> {
+                                    IconButton(onClick = { viewModel.downloadChapter(chapter) }) {
+                                        Icon(Icons.Default.Download, contentDescription = "Download", tint = ErumiSecondaryText)
+                                    }
                                 }
                             }
                         }
+                        HorizontalDivider(color = ErumiCardBg, thickness = 1.dp)
                     }
-                    HorizontalDivider(color = ErumiCardBg, thickness = 1.dp)
                 }
             }
                 }
@@ -895,8 +919,11 @@ fun MangaDetailsScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             val resumeTarget = state.progress?.let { prog ->
-                                state.chapters.firstOrNull { it.id == prog.chapterId || it.url == prog.chapterUrl }
-                            } ?: state.chapters.lastOrNull()
+                                state.chapters.firstOrNull {
+                                    it.id == prog.chapterId || (prog.chapterUrl.isNotBlank() && it.url.trimEnd('/') == prog.chapterUrl.trimEnd('/'))
+                                }
+                            } ?: state.chapters.minByOrNull { it.number ?: Float.MAX_VALUE }
+                                ?: state.chapters.lastOrNull()
                             if (resumeTarget != null) {
                                 IconButton(
                                     onClick = {
@@ -1008,9 +1035,28 @@ fun MangaDetailsScreen(
                                     enabled = selectedChapterIds.size == 1,
                                     onClick = {
                                         val anchorId = selectedChapterIds.firstOrNull()
-                                        val idx = anchorId?.let { id -> state.chapters.indexOfFirst { it.id == id } } ?: -1
-                                        if (idx >= 0) {
-                                            val prevAndSelf = state.chapters.subList(idx, state.chapters.size).map { it.id }
+                                        val anchor = anchorId?.let { id -> state.chapters.firstOrNull { it.id == id } }
+                                        if (anchor != null) {
+                                            val anchorNum = anchor.number
+                                            val prevAndSelf = if (anchorNum != null) {
+                                                state.chapters
+                                                    .filter { ch -> ch.id == anchor.id || (ch.number != null && ch.number <= anchorNum) }
+                                                    .map { it.id }
+                                            } else {
+                                                val idx = state.chapters.indexOfFirst { it.id == anchor.id }
+                                                val isNewestFirst = if (state.chapters.size >= 2) {
+                                                    val first = state.chapters.first().number
+                                                    val last = state.chapters.last().number
+                                                    if (first != null && last != null && first != last) first > last else true
+                                                } else true
+                                                if (idx >= 0) {
+                                                    if (isNewestFirst) {
+                                                        state.chapters.subList(idx, state.chapters.size).map { it.id }
+                                                    } else {
+                                                        state.chapters.subList(0, idx + 1).map { it.id }
+                                                    }
+                                                } else emptyList()
+                                            }
                                             viewModel.markChaptersRead(prevAndSelf, true)
                                         }
                                         isSelectionMode = false
@@ -1127,7 +1173,7 @@ fun MangaDetailsScreen(
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary)
                     ) {
-                        Text("Download ($pendingCount)", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                        Text("Download ($pendingCount)", color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, fontWeight = FontWeight.Bold)
                     }
                 } else {
                     TextButton(onClick = { showDownloadAllConfirm = false }) {

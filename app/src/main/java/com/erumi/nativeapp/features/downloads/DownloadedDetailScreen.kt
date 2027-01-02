@@ -136,7 +136,7 @@ fun DownloadedDetailScreen(
                         onClick = onBackClick,
                         colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary)
                     ) {
-                        Text("Back to Downloads", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                        Text("Back to Downloads", color = ErumiOnPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -165,7 +165,9 @@ fun DownloadedDetailScreen(
                 sortedEpisodes.filter { it.status == DownloadStatus.COMPLETED }
             }
             val firstPlayableEp = completedEps.firstOrNull() ?: sortedEpisodes.firstOrNull()
-            val totalMb = group.totalDownloadedBytes / (1024 * 1024)
+            val totalStorageLabel = remember(group.totalDownloadedBytes) {
+                com.erumi.nativeapp.core.utils.formatStorageBytes(group.totalDownloadedBytes)
+            }
 
             LazyColumn(
                 modifier = Modifier
@@ -242,10 +244,10 @@ fun DownloadedDetailScreen(
                                 )
                             }
 
-                            if (totalMb > 0) {
+                            if (group.totalDownloadedBytes > 0L) {
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "Total storage: $totalMb MB",
+                                    text = "Total storage: $totalStorageLabel",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = ErumiSecondaryText
                                 )
@@ -271,14 +273,14 @@ fun DownloadedDetailScreen(
                                     Icon(
                                         imageVector = Icons.Default.PlayArrow,
                                         contentDescription = null,
-                                        tint = ErumiBackground,
+                                        tint = ErumiOnPrimary,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
                                         text = "Play Episode ${firstPlayableEp.episodeNumber}",
                                         style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = ErumiBackground
+                                        color = ErumiOnPrimary
                                     )
                                 }
                             }
@@ -404,13 +406,13 @@ fun DownloadedDetailScreen(
                                             Icon(
                                                 imageVector = Icons.Default.PlayArrow,
                                                 contentDescription = "Play",
-                                                tint = ErumiBackground,
+                                                tint = ErumiOnPrimary,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
                                 }
-                                DownloadStatus.DOWNLOADING, DownloadStatus.PENDING -> {
+                                DownloadStatus.DOWNLOADING, DownloadStatus.QUEUED, DownloadStatus.PENDING -> {
                                     IconButton(
                                         onClick = { viewModel.pauseDownload(ep.id) },
                                         modifier = Modifier.size(44.dp)
@@ -509,7 +511,7 @@ fun DownloadedDetailScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiError)
                 ) {
-                    Text("Delete", color = Color.White)
+                    Text("Delete", color = ErumiOnError)
                 }
             },
             dismissButton = {
@@ -547,7 +549,7 @@ fun DownloadedDetailScreen(
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiError)
                 ) {
-                    Text("Delete All", color = Color.White)
+                    Text("Delete All", color = ErumiOnError)
                 }
             },
             dismissButton = {

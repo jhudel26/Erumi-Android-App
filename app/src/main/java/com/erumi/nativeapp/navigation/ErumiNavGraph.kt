@@ -5,7 +5,6 @@ import android.content.Intent
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,7 +35,6 @@ import com.erumi.nativeapp.features.search.SearchScreen
 import com.erumi.nativeapp.features.settings.SettingsScreen
 import com.erumi.nativeapp.features.settings.SettingsViewModel
 import com.erumi.nativeapp.features.watchlist.WatchlistScreen
-import com.erumi.nativeapp.manga.data.local.ErumiExperience
 import com.erumi.nativeapp.manga.presentation.details.MangaDetailsScreen
 import com.erumi.nativeapp.manga.presentation.discover.MangaDiscoverScreen
 import com.erumi.nativeapp.manga.presentation.downloads.DownloadedMangaDetailScreen
@@ -48,17 +46,14 @@ import com.erumi.nativeapp.shared.navigation.erumiEnterTransition
 import com.erumi.nativeapp.shared.navigation.erumiExitTransition
 import com.erumi.nativeapp.shared.navigation.erumiPopEnterTransition
 import com.erumi.nativeapp.shared.navigation.erumiPopExitTransition
-import com.erumi.nativeapp.shared.ui.tour.ErumiTourOverlay
-import com.erumi.nativeapp.shared.ui.tour.LocalErumiTourState
-import com.erumi.nativeapp.shared.ui.tour.rememberErumiTourState
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 
 @Composable
 fun ErumiNavGraph(
     onRequestBatteryOptimization: (Intent) -> Unit = {},
-    startTourOnLaunch: Boolean = false,
-    onTourCompleted: () -> Unit = {}
+    pendingNotification: Pair<String, String>? = null,
+    onNotificationHandled: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     val context = LocalContext.current
@@ -83,7 +78,10 @@ fun ErumiNavGraph(
         }.distinctUntilChanged()
     }.collectAsState(initial = 0)
 
-    val tourState = rememberErumiTourState(ErumiExperience.ANIME, onCompleted = onTourCompleted)
+    val unreadNotificationsCount by remember(container) {
+        container.libraryUpdatePreferences.unreadCountFlow.distinctUntilChanged()
+    }.collectAsState(initial = 0)
+
     val hiddenBottomBarRoutes = remember {
         listOf(
             "player",
@@ -91,6 +89,8 @@ fun ErumiNavGraph(
             "downloaded_detail",
             "downloaded_manga_detail",
             "history",
+            "stats",
+            "notifications",
             "search",
             "downloads",
             "manga_details",
@@ -98,18 +98,22 @@ fun ErumiNavGraph(
         )
     }
 
-    LaunchedEffect(startTourOnLaunch) {
-        if (startTourOnLaunch && !tourState.isActive) {
-            tourState.startTour(navController)
+    LaunchedEffect(pendingNotification) {
+        val (type, target) = pendingNotification ?: return@LaunchedEffect
+        if (target.isNotBlank()) {
+            when (type) {
+                "anime" -> navController.navigate(Screen.Detail.createRoute(target))
+                "manga" -> navController.navigate(Screen.MangaDetails.createRoute(target))
+            }
         }
+        onNotificationHandled()
     }
 
     fun switchMainTab(route: String) {
         com.erumi.nativeapp.shared.navigation.navigateTopLevelTab(navController, route)
     }
 
-    CompositionLocalProvider(LocalErumiTourState provides tourState) {
-        Box(modifier = Modifier.fillMaxSize()) {
+    Box(modifier = Modifier.fillMaxSize()) {
             BaseNavGraph(
                 bottomNavItems = Screen.bottomNavItems,
                 navController = navController,
@@ -150,7 +154,7 @@ fun ErumiNavGraph(
                             onContinueReading = { progress ->
                                 navController.navigate(
                                     Screen.MangaReader.createRoute(
-                                        mangaUrl = "",
+                                        mangaUrl = progress.mangaId,
                                         chapterUrl = progress.chapterUrl,
                                         mangaId = progress.mangaId,
                                         title = progress.mangaTitle,
@@ -180,10 +184,12 @@ fun ErumiNavGraph(
                             },
                             onSeeAllAnime = { switchMainTab(Screen.Browse.route) },
                             onSeeAllManhua = { switchMainTab(Screen.Manhua.route) },
+                            onNotificationsClick = { navController.navigate(Screen.Notifications.route) },
                             onHistoryClick = { navController.navigate(Screen.History.route) },
                             onGoToDownloads = { navController.navigate(Screen.Downloads.route) },
                             onSearchClick = { navController.navigate(Screen.Search.route) },
-                            activeDownloadsCount = activeDownloadsCount
+                            activeDownloadsCount = activeDownloadsCount,
+                            unreadNotificationsCount = unreadNotificationsCount
                         )
                     }
 
@@ -250,7 +256,33 @@ fun ErumiNavGraph(
                             },
                             onOpenManga = { entry ->
                                 navController.navigate(Screen.MangaDetails.createRoute(entry.mangaId))
+                            },
+                            onOpenStats = {
+                                navController.navigate(Screen.Stats.route)
                             }
+                        )
+                    }
+
+                    // Watch & Read Statistics
+                    composable(Screen.Stats.route) {
+                        com.erumi.nativeapp.features.stats.StatsScreen(
+                            onBackClick = { navController.popBackStack() }
+                        )
+                    }
+
+                    // In-app Library Update Notifications Inbox
+                    composable(Screen.Notifications.route) {
+                        com.erumi.nativeapp.features.notifications.NotificationsScreen(
+                            onBackClick = { navController.popBackStack() },
+                            onOpenItem = { mediaType, navTarget ->
+                                if (navTarget.isNotBlank()) {
+                                    when (mediaType) {
+                                        "anime" -> navController.navigate(Screen.Detail.createRoute(navTarget))
+                                        "manga" -> navController.navigate(Screen.MangaDetails.createRoute(navTarget))
+                                    }
+                                }
+                            },
+                            onOpenSettings = { switchMainTab(Screen.Settings.route) }
                         )
                     }
 
@@ -324,8 +356,8 @@ fun ErumiNavGraph(
                         SettingsScreen(
                             viewModel = settingsViewModel,
                             onRequestBatteryOptimization = onRequestBatteryOptimization,
-                            onReplayTour = {
-                                tourState.startTour(navController)
+                            onOpenStats = {
+                                navController.navigate(Screen.Stats.route)
                             }
                         )
                     }
@@ -500,14 +532,5 @@ fun ErumiNavGraph(
                     }
                 }
             }
-
-            // Spotlight Guided Tour Overlay
-            if (tourState.isActive) {
-                ErumiTourOverlay(
-                    tourState = tourState,
-                    navController = navController
-                )
-            }
         }
     }
-}

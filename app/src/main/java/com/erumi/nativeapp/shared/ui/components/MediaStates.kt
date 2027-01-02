@@ -29,11 +29,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.erumi.nativeapp.ui.theme.ErumiBackground
 import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiCardBg
 import com.erumi.nativeapp.ui.theme.ErumiError
 import com.erumi.nativeapp.ui.theme.ErumiMuted
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
@@ -98,7 +98,7 @@ fun MediaEmptyState(
                     onClick = onAction,
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary)
                 ) {
-                    Text(text = actionLabel, color = ErumiBackground)
+                    Text(text = actionLabel, color = ErumiOnPrimary)
                 }
             }
         }
@@ -166,11 +166,11 @@ fun MediaErrorState(
                     Icon(
                         imageVector = Icons.Default.Refresh,
                         contentDescription = null,
-                        tint = ErumiBackground,
+                        tint = ErumiOnPrimary,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(modifier = Modifier.size(6.dp))
-                    Text(text = "Try Again", color = ErumiBackground, fontWeight = FontWeight.SemiBold)
+                    Text(text = "Try Again", color = ErumiOnPrimary, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

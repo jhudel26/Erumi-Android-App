@@ -140,6 +140,7 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
 
             val pref = if (audio.equals("dub", ignoreCase = true)) "eng" else "jpn"
             var embedUrl: String? = null
+            var actualAudio = if (audio.equals("dub", ignoreCase = true)) "dub" else "sub"
             for (elem in langArray) {
                 if (!elem.isJsonObject) continue
                 val obj = elem.asJsonObject
@@ -149,7 +150,12 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                 }
             }
             if (embedUrl == null) {
-                embedUrl = langArray[0]?.takeIf { it.isJsonObject }?.asJsonObject?.get("embed_url").asStringOrNull()
+                val fallbackObj = langArray[0]?.takeIf { it.isJsonObject }?.asJsonObject
+                embedUrl = fallbackObj?.get("embed_url").asStringOrNull()
+                val fallbackCode = fallbackObj?.get("code").asStringOrNull()
+                if (fallbackCode != null) {
+                    actualAudio = if (fallbackCode.equals("eng", ignoreCase = true)) "dub" else "sub"
+                }
             }
             if (embedUrl.isNullOrBlank()) return@withContext null
 
@@ -177,7 +183,7 @@ class AniDBSource(private val client: OkHttpClient = ApiClient.okHttpClient) : A
                     url = streamUrl,
                     directUrl = streamUrl,
                     quality = "1080p",
-                    audio = audio,
+                    audio = actualAudio,
                     isHls = streamUrl.contains("m3u8", ignoreCase = true),
                     referer = embedReferer
                 )

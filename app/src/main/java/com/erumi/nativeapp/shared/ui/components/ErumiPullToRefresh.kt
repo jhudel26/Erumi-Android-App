@@ -32,10 +32,15 @@ fun ErumiPullToRefreshBox(
     content: @Composable BoxScope.() -> Unit
 ) {
     val state = rememberPullToRefreshState()
+    val currentOnRefresh by androidx.compose.runtime.rememberUpdatedState(onRefresh)
 
-    if (state.isRefreshing) {
-        LaunchedEffect(true) {
-            onRefresh()
+    LaunchedEffect(state.isRefreshing) {
+        if (state.isRefreshing) {
+            currentOnRefresh()
+            kotlinx.coroutines.delay(350L)
+            if (!isRefreshing) {
+                state.endRefresh()
+            }
         }
     }
 

@@ -6,6 +6,8 @@ import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Insights
+import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.PlayCircle
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
@@ -26,6 +28,8 @@ sealed class Screen(
     object Downloads : Screen("downloads", "Downloads", Icons.Rounded.Download)
     object Search : Screen("search", "Search", Icons.Rounded.Search)
     object History : Screen("history", "History", Icons.Rounded.History)
+    object Stats : Screen("stats", "Statistics", Icons.Rounded.Insights)
+    object Notifications : Screen("notifications", "Notifications", Icons.Rounded.Notifications)
 
     object Detail : Screen("detail/{animeTitle}", "Detail") {
         fun createRoute(animeTitle: String): String {

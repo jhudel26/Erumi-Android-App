@@ -4,6 +4,24 @@ This document contains the release history of **Erumi Native**, including new fe
 
 ---
 
+## Version 2.3.0
+### Multi-Theme UI Modernization, Library Update Inbox & Reading/Watch Statistics
+
+### New Features & UI Improvements
+
+- **6-Theme Material 3 System**: Added **Monochrome**, **Midnight Teal**, **Arctic Light**, **Graphite**, **Emerald**, and **Crimson** themes with both Dark and Light WCAG AA palettes, **Follow System / Light / Dark** modes, smooth animated transitions, and live mini-UI previews in Settings.
+- **In-App Notification Bell & Inbox**: Added a top-bar notification bell with unread badge and dedicated `NotificationsScreen` (Mark all read, Clear all, Check now) backed by DataStore.
+- **Library Update Notifications**: Background WorkManager checks for new anime episodes and manhua chapters with system notifications and Settings controls.
+- **Advanced Watch & Read Statistics**: Added `StatsScreen` with watch time, completion rate, chapters read, streaks, 14-day/28-day activity charts, and top genres/sources.
+- **Reader & Settings Polish**: Added animated show/hide reader HUD bars, moved chapter selection + `< Prev` / `Next >` to the bottom HUD bar, added a toggle switch for Unrestricted Background Downloads, simplified Download group cards, removed the redundant Home History icon (use **See All** on Continue), and removed the guided tour.
+
+### Bug Fixes & Hardening
+
+- **MangaDex Images Fix**: Switched MangaDex image requests to the honest app User-Agent (`ErumiNative/2.3.0 (Android; mobile)`), enabled `respectCacheHeaders(true)` in Coil, and guarded API responses against HTML challenge pages.
+- **Codebase Audit Fixes**: Hardened security/networking/updater/download/sync error handling, removed dead legacy screens, and expanded unit tests (53 passing).
+
+---
+
 ## Version 1.4.4
 ### Modern Floating Navigation, Branded Updater & Experience Polish
 

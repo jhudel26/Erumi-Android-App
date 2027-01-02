@@ -182,4 +182,33 @@ class UpdaterTest {
         assertTrue(available.isMandatory)
         assertEquals(8, available.manifest.versionCode)
     }
+
+    @Test
+    fun `isTrustedHttpsUrl enforces scheme, host allowlist, port, and userInfo`() {
+        val allowed = setOf("updates.erumi.app")
+        assertTrue(UpdateManifestValidator.isTrustedHttpsUrl("https://updates.erumi.app/app.apk", allowed))
+        assertTrue(UpdateManifestValidator.isTrustedHttpsUrl("https://updates.erumi.app:443/app.apk", allowed))
+        assertFalse(UpdateManifestValidator.isTrustedHttpsUrl("http://updates.erumi.app/app.apk", allowed))
+        assertFalse(UpdateManifestValidator.isTrustedHttpsUrl("https://evil.example/app.apk", allowed))
+        assertFalse(UpdateManifestValidator.isTrustedHttpsUrl("https://user@updates.erumi.app/app.apk", allowed))
+        assertFalse(UpdateManifestValidator.isTrustedHttpsUrl("https://updates.erumi.app:8443/app.apk", allowed))
+    }
+
+    @Test
+    fun `version evaluation returns UpToDate when installed exceeds remote`() {
+        val manifest = sampleManifest(versionCode = 5, mandatory = false, minimumSupportedVersion = 2)
+        val result = UpdateChecker.evaluateManifest(manifest, installedVersionCode = 9L, installedVersionName = "2.0.0")
+        assertTrue(result is UpdateCheckResult.UpToDate)
+    }
+
+    @Test
+    fun `rejects missing signature when public key is configured`() {
+        val manifest = sampleManifest(signature = null)
+        val result = UpdateManifestValidator.validate(
+            manifest = manifest,
+            allowedHosts = setOf("updates.erumi.app"),
+            publicKeyBase64 = "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEdummy"
+        )
+        assertTrue(result is ManifestValidationResult.Invalid)
+    }
 }

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -206,8 +207,8 @@ private fun AnimeExploreContent(
                     labelColor = ErumiPrimaryText,
                     iconColor = ErumiSecondaryText,
                     selectedContainerColor = ErumiPrimary,
-                    selectedLabelColor = ErumiBackground,
-                    selectedLeadingIconColor = ErumiBackground
+                    selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
+                    selectedLeadingIconColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                 )
             )
             if (state.selectedSort != "TRENDING_DESC") {
@@ -280,7 +281,7 @@ private fun AnimeExploreContent(
                 }
                 state.error != null && state.animeList.isEmpty() -> {
                     ErrorView(
-                        message = state.error!!,
+                        message = state.error.orEmpty(),
                         onRetry = { viewModel.refresh(initial = true) },
                         modifier = Modifier.fillMaxSize()
                     )
@@ -293,6 +294,9 @@ private fun AnimeExploreContent(
                     )
                 }
                 else -> {
+                    val uniqueAnimeList = remember(state.animeList) {
+                        state.animeList.distinctBy { it.id.ifBlank { it.title } }
+                    }
                     LazyVerticalGrid(
                         columns = GridCells.Adaptive(minSize = 112.dp),
                         state = gridState,
@@ -302,7 +306,7 @@ private fun AnimeExploreContent(
                         modifier = Modifier.fillMaxSize()
                     ) {
                         items(
-                            items = state.animeList,
+                            items = uniqueAnimeList,
                             key = { it.id.ifBlank { it.title } }
                         ) { anime ->
                             MediaPosterCard(
@@ -376,7 +380,7 @@ private fun AnimeExploreContent(
                             label = { Text(fmt) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -394,7 +398,7 @@ private fun AnimeExploreContent(
                             label = { Text(label) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -412,7 +416,7 @@ private fun AnimeExploreContent(
                             label = { Text(animeStatusLabel(status)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -430,7 +434,7 @@ private fun AnimeExploreContent(
                             label = { Text(genre) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -440,11 +444,12 @@ private fun AnimeExploreContent(
                     onClick = { showFilterSheet = false },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(top = 6.dp, bottom = 20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Apply", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                    Text("Done", color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         }

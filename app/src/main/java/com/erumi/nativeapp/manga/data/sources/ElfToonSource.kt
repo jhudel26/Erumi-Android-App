@@ -279,7 +279,7 @@ class ElfToonSource(
         }
 
         return accumulated.values
-            .sortedByDescending { it.number ?: Float.MIN_VALUE }
+            .sortedByDescending { it.number ?: -Float.MAX_VALUE }
     }
 
     internal fun extractMaxChapterPage(doc: Document): Int {
@@ -340,7 +340,7 @@ class ElfToonSource(
                 number = chapterNum
             )
         }.distinctBy { it.url }
-            .sortedByDescending { it.number ?: Float.MIN_VALUE }
+            .sortedByDescending { it.number ?: -Float.MAX_VALUE }
     }
 
     private fun isLockedChapterRow(row: Element): Boolean {

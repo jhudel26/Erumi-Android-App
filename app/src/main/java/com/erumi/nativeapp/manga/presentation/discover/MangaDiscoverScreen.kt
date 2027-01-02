@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -402,8 +403,8 @@ fun MangaDiscoverScreen(
                     labelColor = ErumiPrimaryText,
                     iconColor = ErumiSecondaryText,
                     selectedContainerColor = ErumiPrimary,
-                    selectedLabelColor = ErumiBackground,
-                    selectedLeadingIconColor = ErumiBackground
+                    selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary,
+                    selectedLeadingIconColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                 )
             )
 
@@ -473,7 +474,7 @@ fun MangaDiscoverScreen(
                     modifier = Modifier.fillMaxSize()
                 )
                 state.error != null && state.items.isEmpty() -> MediaErrorState(
-                    state.error!!,
+                    state.error.orEmpty(),
                     onRetry = { viewModel.refresh() }
                 )
                 !state.isLoading && state.items.isEmpty() -> MediaEmptyState(
@@ -558,7 +559,7 @@ fun MangaDiscoverScreen(
                             label = { Text(option) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -576,7 +577,7 @@ fun MangaDiscoverScreen(
                             label = { Text(sortLabel(option)) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -594,7 +595,7 @@ fun MangaDiscoverScreen(
                             label = { Text(option) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = ErumiPrimary,
-                                selectedLabelColor = ErumiBackground
+                                selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                             )
                         )
                     }
@@ -613,7 +614,7 @@ fun MangaDiscoverScreen(
                                 label = { Text(genre) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = ErumiPrimary,
-                                    selectedLabelColor = ErumiBackground
+                                    selectedLabelColor = com.erumi.nativeapp.ui.theme.ErumiOnPrimary
                                 )
                             )
                         }
@@ -624,11 +625,12 @@ fun MangaDiscoverScreen(
                     onClick = { showFilterSheet = false },
                     modifier = Modifier
                         .fillMaxWidth()
+                        .navigationBarsPadding()
                         .padding(top = 6.dp, bottom = 20.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = ErumiPrimary),
                     shape = RoundedCornerShape(12.dp)
                 ) {
-                    Text("Apply", color = ErumiBackground, fontWeight = FontWeight.Bold)
+                    Text("Done", color = com.erumi.nativeapp.ui.theme.ErumiOnPrimary, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -644,6 +646,8 @@ fun MangaDiscoverScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 8.dp)
             ) {
                 Text(

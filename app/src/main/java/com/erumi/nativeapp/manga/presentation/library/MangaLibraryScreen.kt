@@ -137,7 +137,7 @@ fun MangaLibraryScreen(
             else -> {
                 LazyVerticalGrid(
                     columns = GridCells.Adaptive(112.dp),
-                    contentPadding = PaddingValues(16.dp),
+                    contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 104.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {

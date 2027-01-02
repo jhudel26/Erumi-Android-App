@@ -47,6 +47,8 @@ object ErumiDownloadUtil {
     private val dbSyncMutex = Mutex()
     private val replacingIds = ConcurrentHashMap.newKeySet<String>()
 
+    private val stateLock = Any()
+
     @Volatile
     private var databaseProvider: DatabaseProvider? = null
 
@@ -150,10 +152,10 @@ object ErumiDownloadUtil {
                             }
                             val rawProgress = download.percentDownloaded
                             val progress = if (rawProgress >= 0f) rawProgress.toInt().coerceIn(0, 100) else 0
-                            val status = if (download.state == Download.STATE_DOWNLOADING) {
-                                DownloadStatus.DOWNLOADING
-                            } else {
-                                DownloadStatus.PENDING
+                            val status = when (download.state) {
+                                Download.STATE_DOWNLOADING -> DownloadStatus.DOWNLOADING
+                                Download.STATE_QUEUED -> DownloadStatus.QUEUED
+                                else -> DownloadStatus.PENDING
                             }
                             db.downloadDao().updateProgress(
                                 id = download.request.id,
@@ -193,23 +195,26 @@ object ErumiDownloadUtil {
         return cache
     }
 
-    @Synchronized
     fun getDownloadManager(context: Context): DownloadManager {
-        var manager = downloadManager
-        if (manager == null) {
-            val appContext = context.applicationContext
-            val upstreamFactory = ErumiDataSourceFactory()
-            val executor = Executors.newFixedThreadPool(3).also { downloadExecutor = it }
-            val provider = getDatabaseProvider(appContext)
-            val cache = getDownloadCache(appContext)
-            manager = runOnMainThreadBlocking {
-                DownloadManager(
-                    appContext,
-                    provider,
-                    cache,
-                    upstreamFactory,
-                    executor
-                ).apply {
+        downloadManager?.let { return it }
+        val appContext = context.applicationContext
+        val upstreamFactory = ErumiDataSourceFactory()
+        val provider = getDatabaseProvider(appContext)
+        val cache = getDownloadCache(appContext)
+        val executor = Executors.newFixedThreadPool(3)
+        // Construct DownloadManager on main thread WITHOUT holding stateLock to prevent deadlocks.
+        val created = runOnMainThreadBlocking {
+            downloadManager?.let { existing ->
+                executor.shutdownNow()
+                return@runOnMainThreadBlocking existing
+            }
+            DownloadManager(
+                appContext,
+                provider,
+                cache,
+                upstreamFactory,
+                executor
+            ).apply {
                 maxParallelDownloads = 3
                 addListener(object : DownloadManager.Listener {
                     override fun onDownloadChanged(
@@ -220,14 +225,21 @@ object ErumiDownloadUtil {
                         val status = when (download.state) {
                             Download.STATE_COMPLETED -> DownloadStatus.COMPLETED
                             Download.STATE_DOWNLOADING -> DownloadStatus.DOWNLOADING
+                            Download.STATE_QUEUED -> DownloadStatus.QUEUED
                             Download.STATE_FAILED -> DownloadStatus.FAILED
                             Download.STATE_STOPPED -> DownloadStatus.PAUSED
+                            Download.STATE_REMOVING -> return
                             else -> DownloadStatus.PENDING
                         }
                         val rawProg = download.percentDownloaded
                         val progress = if (rawProg >= 0f) rawProg.toInt().coerceIn(0, 100) else 0
                         val downloadedBytes = download.bytesDownloaded
                         val totalBytes = download.contentLength.coerceAtLeast(0L)
+                        val errorMsg = if (status == DownloadStatus.FAILED) {
+                            finalException?.message?.takeIf { it.isNotBlank() } ?: "Download failed"
+                        } else {
+                            null
+                        }
 
                         if (finalException != null) {
                             Log.e(TAG, "Download error for ${download.request.id}:", finalException)
@@ -236,12 +248,13 @@ object ErumiDownloadUtil {
                         activeScope().launch {
                             dbSyncMutex.withLock {
                                 val db = AppDatabase.getInstance(appContext)
-                                db.downloadDao().updateProgress(
+                                db.downloadDao().updateProgressWithError(
                                     id = download.request.id,
                                     status = status,
                                     progress = progress,
                                     downloadedBytes = downloadedBytes,
-                                    totalBytes = totalBytes
+                                    totalBytes = totalBytes,
+                                    error = errorMsg
                                 )
                             }
                         }
@@ -270,10 +283,27 @@ object ErumiDownloadUtil {
                     }
                 })
             }
-            }
-            downloadManager = manager
         }
-        return manager
+        var shouldShutdownExtra = false
+        val winner = synchronized(stateLock) {
+            val current = downloadManager
+            if (current != null && current !== created) {
+                shouldShutdownExtra = true
+                current
+            } else {
+                downloadManager = created
+                if (downloadExecutor == null) {
+                    downloadExecutor = executor
+                } else if (downloadExecutor !== executor) {
+                    shouldShutdownExtra = true
+                }
+                created
+            }
+        }
+        if (shouldShutdownExtra) {
+            runCatching { executor.shutdownNow() }
+        }
+        return winner
     }
 
     fun updateRequirements(context: Context, wifiOnly: Boolean) {
@@ -335,29 +365,38 @@ object ErumiDownloadUtil {
         return DefaultDataSource.Factory(app, cacheFactory)
     }
 
-    @Synchronized
     fun release() {
-        progressPollerJob?.cancel()
-        progressPollerJob = null
         synchronized(scopeLock) {
+            progressPollerJob?.cancel()
+            progressPollerJob = null
             scope.cancel()
         }
-        val manager = downloadManager
-        downloadManager = null
+        val manager: DownloadManager?
+        val executor: ExecutorService?
+        val cache: SimpleCache?
+        synchronized(stateLock) {
+            manager = downloadManager
+            downloadManager = null
+            executor = downloadExecutor
+            downloadExecutor = null
+            cache = downloadCache
+            downloadCache = null
+            databaseProvider = null
+        }
         if (manager != null) {
             runCatching { runOnMainThreadBlocking { manager.release() } }
         }
-        val executor = downloadExecutor
-        downloadExecutor = null
-        if (executor != null) {
+        val terminated = if (executor != null) {
             runCatching {
                 executor.shutdownNow()
                 executor.awaitTermination(2, TimeUnit.SECONDS)
-            }
+            }.getOrDefault(false)
+        } else {
+            true
         }
-        runCatching { downloadCache?.release() }
-        downloadCache = null
-        databaseProvider = null
+        if (terminated) {
+            runCatching { cache?.release() }
+        }
         replacingIds.clear()
     }
 }

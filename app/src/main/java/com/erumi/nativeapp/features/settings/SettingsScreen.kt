@@ -1,7 +1,21 @@
 package com.erumi.nativeapp.features.settings
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BrightnessAuto
+import androidx.compose.material.icons.rounded.DarkMode
+import androidx.compose.material.icons.rounded.LightMode
+import androidx.compose.material.icons.rounded.Notifications
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -20,13 +34,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.BatteryChargingFull
@@ -73,6 +85,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -98,19 +111,21 @@ import com.erumi.nativeapp.manga.domain.models.MangaImageScale
 import com.erumi.nativeapp.manga.domain.models.MangaReadingDirection
 import com.erumi.nativeapp.manga.domain.models.MangaReadingMode
 import com.erumi.nativeapp.manga.presentation.settings.MangaSettingsViewModel
-import com.erumi.nativeapp.shared.ui.tour.ErumiTourStep
-import com.erumi.nativeapp.shared.ui.tour.LocalErumiTourState
-import com.erumi.nativeapp.shared.ui.tour.TourTargetKey
-import com.erumi.nativeapp.shared.ui.tour.tourHighlight
+import com.erumi.nativeapp.ui.theme.AppThemePreset
 import com.erumi.nativeapp.ui.theme.ErumiBackground
+import com.erumi.nativeapp.ui.theme.ErumiBorder
 import com.erumi.nativeapp.ui.theme.ErumiCardBg
 import com.erumi.nativeapp.ui.theme.ErumiElevatedSurface
 import com.erumi.nativeapp.ui.theme.ErumiError
 import com.erumi.nativeapp.ui.theme.ErumiHairline
 import com.erumi.nativeapp.ui.theme.ErumiMuted
+import com.erumi.nativeapp.ui.theme.ErumiOnPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimary
 import com.erumi.nativeapp.ui.theme.ErumiPrimaryText
 import com.erumi.nativeapp.ui.theme.ErumiSecondaryText
+import com.erumi.nativeapp.ui.theme.ThemeMode
+import com.erumi.nativeapp.ui.theme.resolveIsDark
+import com.erumi.nativeapp.ui.theme.resolvePalette
 import kotlinx.coroutines.launch
 
 @Composable
@@ -118,7 +133,7 @@ fun SettingsScreen(
     viewModel: SettingsViewModel = viewModel(),
     mangaViewModel: MangaSettingsViewModel = viewModel(),
     onRequestBatteryOptimization: (Intent) -> Unit = {},
-    onReplayTour: (() -> Unit)? = null
+    onOpenStats: (() -> Unit)? = null
 ) {
     val state by viewModel.uiState.collectAsState()
     val settings = state.settings
@@ -128,24 +143,18 @@ fun SettingsScreen(
     val sources = mangaViewModel.sources
 
     val context = LocalContext.current
+    val lifecycleOwner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(lifecycleOwner, viewModel) {
+        val observer = androidx.lifecycle.LifecycleEventObserver { _, event ->
+            if (event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                viewModel.checkBatteryOptimization()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
-    val tourState = LocalErumiTourState.current
-
-    LaunchedEffect(tourState?.currentStep) {
-        val targetIndex = when (tourState?.currentStep) {
-            ErumiTourStep.ANIME_SETTINGS_EXPERIENCE -> 1
-            ErumiTourStep.ANIME_SETTINGS_PLAYBACK -> 2
-            ErumiTourStep.ANIME_SETTINGS_READER -> 3
-            ErumiTourStep.ANIME_SETTINGS_DOWNLOADS -> 4
-            ErumiTourStep.ANIME_SETTINGS_STORAGE -> 5
-            else -> null
-        }
-        if (targetIndex != null) {
-            listState.animateScrollToItem(targetIndex)
-        }
-    }
 
     var showQualityDialog by remember { mutableStateOf(false) }
     var showAudioDialog by remember { mutableStateOf(false) }
@@ -158,6 +167,19 @@ fun SettingsScreen(
     var showAutoScrollDelayDialog by remember { mutableStateOf(false) }
     var showClearMangaHistoryDialog by remember { mutableStateOf(false) }
     var showDesktopSyncDialog by remember { mutableStateOf(false) }
+    var showUpdateIntervalDialog by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            viewModel.setLibraryUpdatesEnabled(true)
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Allow notifications in Android settings to receive library updates.")
+            }
+        }
+    }
 
     val launchPairingQrScanner: () -> Unit = {
         val options = GmsBarcodeScannerOptions.Builder()
@@ -209,7 +231,6 @@ fun SettingsScreen(
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { innerPadding ->
         LazyColumn(
-            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
@@ -233,14 +254,19 @@ fun SettingsScreen(
                 }
             }
 
-            // 1. Appearance (Live Dark Cinema / OLED Black Theme Switcher)
+            // 1. Appearance (Multi-Theme Gallery + System / Light / Dark Mode)
             item(key = "sec_appearance") {
+                val activePreset = remember(settings.appTheme) { AppThemePreset.fromKey(settings.appTheme) }
+                val activeMode = remember(settings.themeMode) { ThemeMode.fromKey(settings.themeMode) }
+                val systemIsDark = isSystemInDarkTheme()
+                val previewIsDark = resolveIsDark(activeMode, systemIsDark)
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("APPEARANCE")
-                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_EXPERIENCE)) {
+                    SettingsCard {
                         Column(
                             modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -254,42 +280,107 @@ fun SettingsScreen(
                                 )
                                 Column {
                                     Text(
-                                        text = "Color Surface",
+                                        text = "Theme & Mode",
                                         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
                                         color = ErumiPrimaryText
                                     )
                                     Text(
-                                        text = "Switch instantly between Dark Cinema and true OLED Black",
+                                        text = "${activePreset.displayName} • ${activeMode.label}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = ErumiMuted
                                     )
                                 }
                             }
 
+                            // Mode segmented control (System / Light / Dark)
                             Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(ErumiCardBg)
+                                    .border(0.5.dp, ErumiHairline, RoundedCornerShape(12.dp))
+                                    .padding(4.dp),
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                ThemePresetCard(
-                                    title = "Dark Cinema",
-                                    subtitle = "Deep Obsidian",
-                                    canvasPreview = Color(0xFF0A0D12),
-                                    surfacePreview = Color(0xFF171E28),
-                                    accentPreview = Color(0xFF14B8A6),
-                                    selected = settings.appTheme != Constants.THEME_OLED_BLACK,
-                                    onClick = { viewModel.setAppTheme(Constants.THEME_DARK_CINEMA) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                                ThemePresetCard(
-                                    title = "OLED Black",
-                                    subtitle = "Pure #000000",
-                                    canvasPreview = Color(0xFF000000),
-                                    surfacePreview = Color(0xFF101318),
-                                    accentPreview = Color(0xFF2DD4BF),
-                                    selected = settings.appTheme == Constants.THEME_OLED_BLACK,
-                                    onClick = { viewModel.setAppTheme(Constants.THEME_OLED_BLACK) },
-                                    modifier = Modifier.weight(1f)
-                                )
+                                ThemeMode.entries.forEach { mode ->
+                                    val isSelected = activeMode == mode
+                                    val bgColor by animateColorAsState(
+                                        targetValue = if (isSelected) ErumiElevatedSurface else Color.Transparent,
+                                        animationSpec = tween(180),
+                                        label = "modeChipBg"
+                                    )
+                                    val fgColor by animateColorAsState(
+                                        targetValue = if (isSelected) ErumiPrimary else ErumiSecondaryText,
+                                        animationSpec = tween(180),
+                                        label = "modeChipFg"
+                                    )
+                                    val icon = when (mode) {
+                                        ThemeMode.SYSTEM -> Icons.Rounded.BrightnessAuto
+                                        ThemeMode.LIGHT -> Icons.Rounded.LightMode
+                                        ThemeMode.DARK -> Icons.Rounded.DarkMode
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(bgColor)
+                                            .then(
+                                                if (isSelected) {
+                                                    Modifier.border(0.5.dp, ErumiBorder, RoundedCornerShape(9.dp))
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .clickable { viewModel.setThemeMode(mode.key) }
+                                            .padding(vertical = 8.dp, horizontal = 6.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = mode.label,
+                                            tint = fgColor,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            text = mode.label,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = fgColor,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Theme preview cards (2-column grid for clean readability)
+                            val presets = AppThemePreset.entries
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                presets.chunked(2).forEach { rowPresets ->
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        rowPresets.forEach { preset ->
+                                            val previewPalette = resolvePalette(
+                                                preset = preset,
+                                                isDark = previewIsDark
+                                            )
+                                            ThemePresetCard(
+                                                preset = preset,
+                                                previewPalette = previewPalette,
+                                                selected = activePreset == preset,
+                                                onClick = { viewModel.setAppTheme(preset.id) },
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                        if (rowPresets.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -300,7 +391,7 @@ fun SettingsScreen(
             item(key = "sec_anime_playback") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("ANIME PLAYBACK")
-                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_PLAYBACK)) {
+                    SettingsCard {
                         SettingsItem(
                             icon = Icons.Default.HighQuality,
                             title = "Preferred Quality",
@@ -354,7 +445,7 @@ fun SettingsScreen(
             item(key = "sec_manhua_reader") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("MANHUA READER & CATALOG")
-                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.MANGA_SETTINGS_READER)) {
+                    SettingsCard {
                         SettingsItem(
                             icon = Icons.Default.Public,
                             title = "Catalog Source",
@@ -423,7 +514,7 @@ fun SettingsScreen(
             item(key = "sec_downloads") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("DOWNLOADS")
-                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_DOWNLOADS)) {
+                    SettingsCard {
                         SettingsSwitchItem(
                             icon = Icons.Default.Wifi,
                             title = "Download Over Wi-Fi Only",
@@ -434,20 +525,96 @@ fun SettingsScreen(
                                 mangaViewModel.updateDownloads(mangaDownloads.copy(wifiOnly = enabled))
                             }
                         )
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
-                            SettingsItem(
-                                icon = Icons.Default.BatteryChargingFull,
-                                title = "Unrestricted Background Downloads",
-                                subtitle = "Exempt Erumi from battery optimization",
-                                onClick = {
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsSwitchItem(
+                            icon = Icons.Default.BatteryChargingFull,
+                            title = "Unrestricted Background Downloads",
+                            subtitle = if (state.isIgnoringBatteryOptimizations) {
+                                "On — Erumi can download in the background"
+                            } else {
+                                "Off — tap to exempt from battery optimization"
+                            },
+                            checked = state.isIgnoringBatteryOptimizations,
+                            onCheckedChange = { enable ->
+                                if (enable && !state.isIgnoringBatteryOptimizations) {
                                     viewModel.requestBatteryOptimization()?.let(onRequestBatteryOptimization)
-                                        ?: scope.launch {
-                                            snackbarHostState.showSnackbar("Battery optimization is already unrestricted.")
+                                } else {
+                                    runCatching {
+                                        onRequestBatteryOptimization(
+                                            Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                        )
+                                    }.onFailure {
+                                        scope.launch {
+                                            snackbarHostState.showSnackbar("Open Android App Info → Battery to change this setting.")
                                         }
+                                    }
                                 }
-                            )
-                        }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // 4b. Library Update Notifications
+            item(key = "sec_library_updates") {
+                val notifSettings = state.libraryUpdateSettings
+                val lastCheckedLabel = remember(notifSettings.lastCheckedAtMs) {
+                    if (notifSettings.lastCheckedAtMs <= 0L) {
+                        "Not checked yet"
+                    } else {
+                        val fmt = java.text.DateFormat.getDateTimeInstance(
+                            java.text.DateFormat.SHORT,
+                            java.text.DateFormat.SHORT
+                        )
+                        "Last checked: ${fmt.format(java.util.Date(notifSettings.lastCheckedAtMs))}"
+                    }
+                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    SettingsSectionHeader("LIBRARY UPDATES")
+                    SettingsCard {
+                        SettingsSwitchItem(
+                            icon = Icons.Rounded.Notifications,
+                            title = "Notify on New Releases",
+                            subtitle = "Alert when watchlist anime or library manhua update",
+                            checked = notifSettings.enabled,
+                            onCheckedChange = { enable ->
+                                if (enable && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                                    val granted = ContextCompat.checkSelfPermission(
+                                        context,
+                                        Manifest.permission.POST_NOTIFICATIONS
+                                    ) == PackageManager.PERMISSION_GRANTED
+                                    if (granted) {
+                                        viewModel.setLibraryUpdatesEnabled(true)
+                                    } else {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                } else {
+                                    viewModel.setLibraryUpdatesEnabled(enable)
+                                }
+                            }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Rounded.Schedule,
+                            title = "Check Interval",
+                            subtitle = "Every ${notifSettings.intervalHours} hours",
+                            onClick = { showUpdateIntervalDialog = true }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsSwitchItem(
+                            icon = Icons.Default.Wifi,
+                            title = "Check Over Wi-Fi Only",
+                            subtitle = "Pause automatic background checks on mobile data",
+                            checked = notifSettings.wifiOnly,
+                            onCheckedChange = { viewModel.setLibraryUpdatesWifiOnly(it) }
+                        )
+                        HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        SettingsItem(
+                            icon = Icons.Default.Sync,
+                            title = "Check Library Now",
+                            subtitle = lastCheckedLabel,
+                            onClick = { viewModel.checkLibraryUpdatesNow() }
+                        )
                     }
                 }
             }
@@ -456,7 +623,16 @@ fun SettingsScreen(
             item(key = "sec_storage") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     SettingsSectionHeader("STORAGE & HISTORY")
-                    SettingsCard(modifier = Modifier.tourHighlight(TourTargetKey.ANIME_SETTINGS_STORAGE)) {
+                    SettingsCard {
+                        if (onOpenStats != null) {
+                            SettingsItem(
+                                icon = Icons.Rounded.BarChart,
+                                title = "Watch & Read Statistics",
+                                subtitle = "Watch time, chapters read, streaks, genres & charts",
+                                onClick = onOpenStats
+                            )
+                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
+                        }
                         SettingsItem(
                             icon = Icons.Default.CleaningServices,
                             title = "Clear Image Cache",
@@ -591,15 +767,6 @@ fun SettingsScreen(
                             subtitle = "Check for a newer release",
                             onClick = { UpdateManager.getInstance(context).checkForUpdates(force = true) }
                         )
-                        if (onReplayTour != null) {
-                            HorizontalDivider(color = ErumiHairline, thickness = 0.5.dp)
-                            SettingsItem(
-                                icon = Icons.AutoMirrored.Filled.HelpOutline,
-                                title = "Replay Guided Tour",
-                                subtitle = "Walk through Erumi's unified controls",
-                                onClick = onReplayTour
-                            )
-                        }
                     }
                 }
             }
@@ -654,6 +821,21 @@ fun SettingsScreen(
                 showSubtitleDialog = false
             },
             onDismiss = { showSubtitleDialog = false }
+        )
+    }
+
+    if (showUpdateIntervalDialog) {
+        OptionPickerDialog(
+            title = "Library Check Interval",
+            options = com.erumi.nativeapp.core.notifications.LibraryUpdateSettings.ALLOWED_INTERVALS.map {
+                it to "Every $it hours"
+            },
+            selectedValue = state.libraryUpdateSettings.intervalHours,
+            onSelect = {
+                viewModel.setLibraryUpdatesInterval(it)
+                showUpdateIntervalDialog = false
+            },
+            onDismiss = { showUpdateIntervalDialog = false }
         )
     }
 
@@ -785,8 +967,8 @@ fun SettingsScreen(
     }
 
     if (showDesktopSyncDialog) {
-        var urlInput by remember { mutableStateOf(state.syncSettings.serverUrl) }
-        var codeInput by remember { mutableStateOf(state.syncSettings.pairingCode) }
+        var urlInput by rememberSaveable(state.syncSettings.serverUrl) { mutableStateOf(state.syncSettings.serverUrl) }
+        var codeInput by rememberSaveable(state.syncSettings.pairingCode) { mutableStateOf(state.syncSettings.pairingCode) }
         AlertDialog(
             onDismissRequest = { showDesktopSyncDialog = false },
             containerColor = ErumiElevatedSurface,
@@ -867,55 +1049,90 @@ fun SettingsScreen(
 
 @Composable
 private fun ThemePresetCard(
-    title: String,
-    subtitle: String,
-    canvasPreview: Color,
-    surfacePreview: Color,
-    accentPreview: Color,
+    preset: AppThemePreset,
+    previewPalette: com.erumi.nativeapp.ui.theme.ErumiColorPalette,
     selected: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val borderColor = if (selected) ErumiPrimary else ErumiHairline
+    val borderColor by animateColorAsState(
+        targetValue = if (selected) ErumiPrimary else ErumiHairline,
+        animationSpec = tween(200),
+        label = "themeCardBorder"
+    )
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = ErumiCardBg,
         modifier = modifier
-            .border(if (selected) 1.5.dp else 0.5.dp, borderColor, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
+            .border(if (selected) 1.5.dp else 0.75.dp, borderColor, RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
     ) {
         Column(
             modifier = Modifier.padding(10.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Color swatch preview bar
-            Box(
+            // Mini UI preview swatch reflecting exact resolved theme palette
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(34.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(canvasPreview)
-                    .border(0.5.dp, Color.White.copy(alpha = 0.08f), RoundedCornerShape(8.dp))
-                    .padding(6.dp)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(previewPalette.background)
+                    .border(0.75.dp, previewPalette.border, RoundedCornerShape(9.dp))
+                    .padding(7.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(26.dp)
-                            .height(14.dp)
-                            .clip(RoundedCornerShape(4.dp))
-                            .background(surfacePreview)
+                            .width(34.dp)
+                            .height(5.dp)
+                            .clip(RoundedCornerShape(3.dp))
+                            .background(previewPalette.primaryText.copy(alpha = 0.9f))
                     )
                     Box(
                         modifier = Modifier
-                            .size(12.dp)
+                            .size(9.dp)
                             .clip(CircleShape)
-                            .background(accentPreview)
+                            .background(previewPalette.primary)
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(previewPalette.elevatedSurface)
+                        .border(0.5.dp, previewPalette.hairline, RoundedCornerShape(6.dp))
+                        .padding(horizontal = 6.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .width(28.dp)
+                                .height(4.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(previewPalette.primaryText.copy(alpha = 0.75f))
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(18.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(previewPalette.secondaryText.copy(alpha = 0.6f))
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .width(18.dp)
+                            .height(9.dp)
+                            .clip(RoundedCornerShape(4.dp))
+                            .background(previewPalette.primary)
                     )
                 }
             }
@@ -927,20 +1144,22 @@ private fun ThemePresetCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = title,
+                        text = preset.displayName,
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                         color = ErumiPrimaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = subtitle,
+                        text = preset.description,
                         style = MaterialTheme.typography.labelSmall,
                         color = ErumiMuted,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
                 if (selected) {
+                    Spacer(Modifier.width(4.dp))
                     Icon(
                         imageVector = Icons.Default.CheckCircle,
                         contentDescription = "Active theme",
@@ -1065,7 +1284,7 @@ private fun SettingsSwitchItem(
             checked = checked,
             onCheckedChange = onCheckedChange,
             colors = SwitchDefaults.colors(
-                checkedThumbColor = ErumiBackground,
+                checkedThumbColor = ErumiOnPrimary,
                 checkedTrackColor = ErumiPrimary,
                 uncheckedThumbColor = ErumiMuted,
                 uncheckedTrackColor = ErumiElevatedSurface
@@ -1120,7 +1339,8 @@ private fun <T> OptionPickerDialog(
                 }
             }
         },
-        confirmButton = {
+        confirmButton = {},
+        dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Cancel", color = ErumiSecondaryText)
             }
